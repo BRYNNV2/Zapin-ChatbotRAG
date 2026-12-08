@@ -416,7 +416,13 @@ export default function SettingsModal({
                   className="settings-modal-profile-row"
                   onClick={() => setActiveTab('account')}
                 >
-                  <div className="settings-modal-profile-avatar">{initials}</div>
+                  <div className="settings-modal-profile-avatar">
+                    {currentUser.avatar_url ? (
+                      <img src={currentUser.avatar_url} alt={displayName} className="user-avatar-img" />
+                    ) : (
+                      initials
+                    )}
+                  </div>
                   <span className="settings-modal-profile-name">{displayName}</span>
                   <ArrowUpRight size={14} className="settings-modal-profile-arrow" />
                 </button>

@@ -782,11 +782,19 @@ export default function App() {
                     title="Buka Pengaturan Akun"
                   >
                     <div className="header-avatar-mini">
-                      {currentUser.full_name
-                        ? currentUser.full_name[0].toUpperCase()
-                        : currentUser.username
-                        ? currentUser.username[0].toUpperCase()
-                        : 'U'}
+                      {currentUser.avatar_url ? (
+                        <img
+                          src={currentUser.avatar_url}
+                          alt={currentUser.full_name || currentUser.username || 'Profil'}
+                          className="user-avatar-img"
+                        />
+                      ) : currentUser.full_name ? (
+                        currentUser.full_name[0].toUpperCase()
+                      ) : currentUser.username ? (
+                        currentUser.username[0].toUpperCase()
+                      ) : (
+                        'U'
+                      )}
                     </div>
                     <span className="header-user-name">{currentUser.full_name || currentUser.username}</span>
                   </div>

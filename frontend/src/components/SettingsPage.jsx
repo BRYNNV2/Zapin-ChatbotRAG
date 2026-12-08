@@ -177,7 +177,13 @@ export default function SettingsPage({
               <div className="settings-clean-card">
                 <div className="settings-clean-row">
                   <div className="settings-clean-account-info">
-                    <div className="settings-clean-account-avatar">{avatarInitial}</div>
+                    <div className="settings-clean-account-avatar">
+                      {currentUser.avatar_url ? (
+                        <img src={currentUser.avatar_url} alt={displayName} className="user-avatar-img" />
+                      ) : (
+                        avatarInitial
+                      )}
+                    </div>
                     <div>
                       <div className="settings-clean-item-title">{displayName}</div>
                       <div className="settings-clean-item-desc" style={{ marginTop: '2px' }}>

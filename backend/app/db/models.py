@@ -13,6 +13,7 @@ class User(Base):
     email = Column(String(100), unique=True, index=True, nullable=False)
     phone = Column(String(30), unique=True, index=True, nullable=True)
     full_name = Column(String(100), nullable=True)
+    avatar_url = Column(Text, nullable=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(60), default="Peneliti / Mahasiswa Budaya")
     session_token = Column(String(64), index=True, nullable=True)
@@ -28,6 +29,7 @@ class User(Base):
             "email": self.email,
             "phone": self.phone,
             "full_name": self.full_name or self.username,
+            "avatar_url": self.avatar_url,
             "role": self.role,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }

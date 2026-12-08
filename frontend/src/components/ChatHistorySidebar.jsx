@@ -555,7 +555,13 @@ export default function ChatHistorySidebar({
                   className="popover-user-profile-card clickable"
                   onClick={() => handleMenuItemClick('profile')}
                 >
-                  <div className="popover-user-avatar">{initials}</div>
+                  <div className="popover-user-avatar">
+                    {currentUser.avatar_url ? (
+                      <img src={currentUser.avatar_url} alt={displayName} className="user-avatar-img" />
+                    ) : (
+                      initials
+                    )}
+                  </div>
                   <div className="popover-user-meta">
                     <div className="popover-user-name">{displayName}</div>
                     <div className="popover-user-sub">{userSub}</div>
@@ -660,7 +666,13 @@ export default function ChatHistorySidebar({
                 }}
                 title="Klik untuk membuka menu akun & pengaturan"
               >
-                <div className="user-avatar-circle">{initials}</div>
+                <div className="user-avatar-circle">
+                  {currentUser.avatar_url ? (
+                    <img src={currentUser.avatar_url} alt={displayName} className="user-avatar-img" />
+                  ) : (
+                    initials
+                  )}
+                </div>
 
                 <div className="user-pill-info">
                   <span className="user-name-text">{displayName}</span>
@@ -735,7 +747,11 @@ export default function ChatHistorySidebar({
                 <div>
                   <div className="profile-modal-top">
                     <div className="popover-user-avatar" style={{ width: '48px', height: '48px', fontSize: '1.05rem' }}>
-                      {initials}
+                      {currentUser.avatar_url ? (
+                        <img src={currentUser.avatar_url} alt={displayName} className="user-avatar-img" />
+                      ) : (
+                        initials
+                      )}
                     </div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: '0.98rem' }}>{displayName}</div>

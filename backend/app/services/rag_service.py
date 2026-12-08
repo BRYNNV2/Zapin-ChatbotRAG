@@ -196,35 +196,134 @@ class RAGService:
         return summary
 
     @staticmethod
-    def _is_conversational_query(query: str) -> bool:
-        """Mendeteksi apakah kueri murni berupa sapaan, salam, perkenalan, atau terima kasih."""
-        q = query.strip().lower()
-        q_clean = re.sub(r'[^\w\s]', '', q).strip()
+    def _normalize_conversational(query: str) -> Tuple[str, str]:
+        """Menormalkan tanda baca dan huruf berulang (mis. 'haloo' -> 'halo') untuk deteksi sapaan/pujian."""
+        q = (query or "").strip().lower()
+        q_clean = re.sub(r'\s+', ' ', re.sub(r'[^\w\s]', ' ', q)).strip()
+        q_collapsed = re.sub(r'(.)\1+', r'\1', q_clean)
+        return q_clean, q_collapsed
+
+    @classmethod
+    def _classify_conversational_intent(cls, query: str) -> Optional[str]:
+        """Mengklasifikasikan kueri percakapan ringan (identity, thanks, praise, greeting, ack).
+        Mengembalikan None agar pertanyaan budaya Zapin maupun pertanyaan di luar domain tetap diproses RAG.
+        """
+        raw = (query or "").strip().lower()
+        q_clean, q_collapsed = cls._normalize_conversational(query)
         if not q_clean:
-            return False
-
-        greetings = [
-            "hai", "halo", "hello", "hi", "hey",
-            "assalamualaikum", "assalamu'alaikum", "assalam",
-            "selamat pagi", "selamat siang", "selamat sore", "selamat malam",
-            "siapa kamu", "kamu siapa", "siapa namamu", "namamu siapa",
-            "apa itu zapinai", "tentang kamu",
-            "bisa apa", "apa yang bisa kamu lakukan", "bisa bantu apa",
-            "terima kasih", "makasih", "matur nuwun", "thanks", "thank you",
-            "apa kabar", "bagaimana kabarmu", "tes", "test", "halo zapin"
-        ]
-
-        if q_clean in greetings:
-            return True
+            return None
 
         words = q_clean.split()
-        if len(words) <= 4:
-            if any(q_clean.startswith(g) for g in ["hai", "halo", "assalam", "selamat"]):
-                return True
-            if any(re.search(rf'\b{re.escape(g)}\b', q_clean) for g in greetings):
-                return True
+        if len(words) > 10:
+            return None
 
-        return False
+        tokens = set(words) | set(q_collapsed.split())
+        texts = (q_clean, q_collapsed)
+
+        def matches_any(phrases: Tuple[str, ...]) -> bool:
+            return any(
+                re.search(rf'\b{re.escape(p)}\b', txt)
+                for p in phrases
+                for txt in texts
+            )
+
+        # 1. Pertanyaan identitas asisten ZAPIN
+        identity_phrases = (
+            "siapa kamu", "kamu siapa", "siapa namamu", "namamu siapa",
+            "apa itu zapinai", "apa itu zapin ai", "tentang kamu",
+            "bisa apa", "apa yang bisa kamu lakukan", "bisa bantu apa", "kamu bisa apa"
+        )
+        if matches_any(identity_phrases):
+            return "identity"
+
+        # 2. Guard domain budaya Zapin -> wajib masuk pipeline RAG
+        domain_keywords = {
+            "tahto", "pecah", "tahtim", "siku", "keluang", "marwas", "gambus",
+            "teluk", "belanga", "penyengat", "siak", "hadramaut", "melayu",
+            "tari", "tarian", "gerak", "gerakan", "musik", "busana", "estetika",
+            "sejarah", "filosofi", "budaya", "ragam", "syair", "pengiring",
+            "riau", "akulturasi"
+        }
+        if tokens & domain_keywords:
+            return None
+
+        if "zapin" in tokens and len(words) > 4:
+            return None
+
+        # 2b. Kalimat pembuka tawaran bantuan / izin bertanya murni (tanpa topik di luar Zapin)
+        help_verbs = {"bantu", "membantu", "tanya", "nanya", "bertanya"}
+        help_safe_vocab = {
+            "hai", "halo", "helo", "hi", "hey", "asalam", "asalamualaikum", "salam",
+            "selamat", "pagi", "siang", "sore", "malam", "permisi", "punten",
+            "apa", "apakah", "bisa", "bisakah", "boleh", "bolehkah", "mau", "ingin",
+            "tolong", "bantu", "membantu", "tanya", "nanya", "bertanya",
+            "saya", "aku", "kamu", "anda", "kita", "zapin", "zapinai", "ai", "bot",
+            "dong", "ya", "nih", "gak", "ga", "ngak", "tidak", "sebentar", "sedikit",
+            "baik", "baiklah", "oke", "ok", "siap", "kak", "min", "bang", "mas", "mbak"
+        }
+        collapsed_words = q_collapsed.split()
+        if (set(collapsed_words) & help_verbs) and all(w in help_safe_vocab for w in collapsed_words):
+            return "greeting"
+
+        # 3. Guard pertanyaan faktual / di luar topik -> masuk RAG agar ditangani fallback jika relevan rendah
+        allowed_conv_questions = (
+            "apa kabar", "bagaimana kabarmu", "gimana kabarmu", "apa kabarmu"
+        )
+        question_words = {
+            "jelaskan", "sebutkan", "ceritakan", "uraikan", "berapa", "kapan",
+            "dimana", "mengapa", "kenapa", "bagaimana", "siapa", "resep",
+            "harga", "cara", "hitung", "buatkan", "tuliskan", "artinya",
+            "definisi", "apa"
+        }
+        if not matches_any(allowed_conv_questions):
+            if "?" in raw or (tokens & question_words):
+                return None
+
+        # 4. Ucapan terima kasih
+        thanks_phrases = (
+            "terima kasih", "makasih", "makasi", "trims", "thanks",
+            "thank you", "thank", "tq", "thx", "matur nuwun", "syukron"
+        )
+        if matches_any(thanks_phrases):
+            return "thanks"
+
+        # 5. Pujian / apresiasi
+        praise_phrases = (
+            "keren", "mantap", "mantul", "bagus", "hebat", "pintar", "pinter",
+            "cerdas", "jago", "luar biasa", "good job", "nice", "awesome",
+            "amazing", "great", "cool", "cakep", "sempurna", "terbaik",
+            "the best", "kece", "gokil", "salut", "sangat membantu",
+            "membantu banget", "suka banget", "wah bagus", "top banget", "wow"
+        )
+        if matches_any(praise_phrases):
+            return "praise"
+
+        # 6. Sapaan & salam
+        greeting_phrases = (
+            "hai", "halo", "helo", "hello", "hi", "hey",
+            "assalamualaikum", "asalamualaikum", "assalam", "asalam", "salam",
+            "selamat pagi", "selamat siang", "selamat sore", "selamat malam",
+            "pagi", "siang", "sore", "malam", "permisi", "punten",
+            "apa kabar", "apa kabarmu", "bagaimana kabarmu", "gimana kabarmu",
+            "tes", "test", "ping"
+        )
+        if matches_any(greeting_phrases):
+            return "greeting"
+
+        # 7. Balasan / persetujuan singkat
+        ack_phrases = (
+            "baiklah", "baik", "oke", "ok", "okay", "sip", "siap",
+            "paham", "mengerti", "noted", "oh begitu", "oh gitu"
+        )
+        if len(words) <= 4 and matches_any(ack_phrases):
+            return "ack"
+
+        return None
+
+    @classmethod
+    def _is_conversational_query(cls, query: str) -> bool:
+        """Mendeteksi apakah kueri berupa sapaan, pujian, identitas, atau ucapan terima kasih."""
+        return cls._classify_conversational_intent(query) is not None
 
     @classmethod
     def is_placeholder_title(cls, title: Optional[str]) -> bool:
@@ -301,13 +400,30 @@ class RAGService:
 
         return formatted or None
 
-    def _generate_conversational_response(self, query: str) -> str:
-        """Menghasilkan respon ramah dan sopan untuk sapaan atau percakapan umum."""
-        q = query.strip().lower()
-        if "terima kasih" in q or "makasih" in q or "thanks" in q:
-            return "Sama-sama! Senang dapat membantu Anda. Jangan ragu bertanya kembali seputar seni, ragam gerak, musik, atau sejarah Tari Zapin Melayu."
+    def _generate_conversational_response(self, query: str, intent: Optional[str] = None) -> str:
+        """Menghasilkan respon ramah dan sopan untuk sapaan, pujian, terima kasih, atau pengenalan."""
+        resolved_intent = intent or self._classify_conversational_intent(query)
 
-        if "siapa kamu" in q or "kamu siapa" in q or "tentang kamu" in q or "apa itu zapinai" in q:
+        if resolved_intent == "thanks":
+            return (
+                "Sama-sama! Senang dapat membantu Anda. Jangan ragu bertanya kembali seputar "
+                "seni, ragam gerak, musik pengiring, busana, atau sejarah **Tari Zapin Melayu Riau**."
+            )
+
+        if resolved_intent == "praise":
+            return (
+                "Terima kasih atas apresiasinya! Senang informasi mengenai budaya **Tari Zapin Melayu** "
+                "bisa bermanfaat untuk Anda. Jika ada hal lain seputar ragam gerak, alat musik, "
+                "filosofi, atau sejarah Zapin yang ingin ditanyakan, silakan langsung sampaikan ya!"
+            )
+
+        if resolved_intent == "ack":
+            return (
+                "Baik, siap! Jika ada hal lain yang ingin Anda tanyakan mengenai "
+                "**Seni Budaya Tari Zapin Melayu Riau**, silakan langsung tulis pertanyaannya ya."
+            )
+
+        if resolved_intent == "identity":
             return (
                 "Saya adalah **ZapinAI Cultural Assistant**, asisten cerdas berbasis *Retrieval-Augmented Generation (RAG)* "
                 "dan *Sentence-BERT*. Tugas saya adalah membantu Anda mengakses pengetahuan otentik tentang seni, tradisi, "
@@ -332,9 +448,10 @@ class RAGService:
             self._check_llm_config()
         clean_q = query.strip()
 
-        # 0. Penanganan Khusus untuk Sapaan / Percakapan Ramah (Respon instan lokal tanpa antre LLM)
-        if self._is_conversational_query(clean_q):
-            greeting_ans = self._generate_conversational_response(clean_q)
+        # 0. Penanganan Khusus untuk Sapaan / Pujian / Percakapan Ramah (Respon instan lokal tanpa antre LLM)
+        conv_intent = self._classify_conversational_intent(clean_q)
+        if conv_intent:
+            greeting_ans = self._generate_conversational_response(clean_q, intent=conv_intent)
             return {
                 "query": clean_q,
                 "answer": greeting_ans,

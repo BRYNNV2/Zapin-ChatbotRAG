@@ -1,6 +1,22 @@
-import React, { useState } from 'react';
-import { Pencil, Check, X } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Pencil, Check, X, Camera, Trash2, Crop } from 'lucide-react';
+import AvatarCropModal from './AvatarCropModal';
 import '../styles/account-settings.css';
+
+const getInitials = (user) => {
+  if (!user) return 'U';
+  const name = (user.full_name || '').trim();
+  if (name) {
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return name.slice(0, 2).toUpperCase();
+  }
+  const uname = (user.username || '').trim();
+  if (uname) return uname.slice(0, 2).toUpperCase();
+  return 'U';
+};
 
 export default function AccountSettingsTab({
   currentUser,
@@ -11,9 +27,14 @@ export default function AccountSettingsTab({
   const [editingField, setEditingField] = useState(null);
   const [draftValue, setDraftValue] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [cropImageSrc, setCropImageSrc] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [feedback, setFeedback] = useState(null); // { type: 'error' | 'success', message: string }
+  const fileInputRef = useRef(null);
+
+  const initials = getInitials(currentUser);
 
   const displayName = currentUser.full_name || currentUser.username || 'Pengguna';
   const usernameHandle = currentUser.username ? `@${currentUser.username}` : '-';
@@ -109,6 +130,119 @@ export default function AccountSettingsTab({
     }
   };
 
+  const handleAvatarFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ type: 'error', message: 'Pilih file gambar berformat JPG, PNG, atau WebP.' });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFeedback({ type: 'error', message: 'Ukuran file maksimal 5 MB.' });
+      e.target.value = '';
+      return;
+    }
+
+    setFeedback(null);
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setFeedback({ type: 'error', message: 'Gagal membaca file gambar.' });
+    };
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCropImageSrc(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleConfirmCrop = async (croppedDataUrl) => {
+    if (!authToken) {
+      setFeedback({ type: 'error', message: 'Token sesi tidak ditemukan. Silakan masuk ulang.' });
+      setCropImageSrc(null);
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/me', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`
+        },
+        body: JSON.stringify({ avatar_url: croppedDataUrl })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          message: data.detail || 'Gagal memperbarui foto profil.'
+        });
+        return;
+      }
+
+      if (data.user && onUserUpdated) {
+        onUserUpdated(data.user);
+      }
+      setCropImageSrc(null);
+      setFeedback({ type: 'success', message: 'Foto profil berhasil diperbarui.' });
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Tidak dapat terhubung ke server backend.'
+      });
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!authToken) {
+      setFeedback({ type: 'error', message: 'Token sesi tidak ditemukan. Silakan masuk ulang.' });
+      return;
+    }
+
+    setIsUploadingAvatar(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/me', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`
+        },
+        body: JSON.stringify({ avatar_url: '' })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          message: data.detail || 'Gagal menghapus foto profil.'
+        });
+        return;
+      }
+
+      if (data.user && onUserUpdated) {
+        onUserUpdated(data.user);
+      }
+      setFeedback({ type: 'success', message: 'Foto profil berhasil dihapus.' });
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Tidak dapat terhubung ke server backend.'
+      });
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
   const handleDeleteAccount = async () => {
     if (!authToken) {
       setFeedback({ type: 'error', message: 'Token sesi tidak ditemukan.' });
@@ -159,6 +293,101 @@ export default function AccountSettingsTab({
       <div className="settings-modal-section-label">Detail</div>
 
       <div className="settings-modal-detail-list">
+        <div className="settings-modal-detail-row">
+          <div className="settings-modal-row-left">
+            <div className="settings-modal-row-title">Foto profil</div>
+            <div className="settings-modal-row-desc">
+              Foto yang ditampilkan pada profil dan bilah samping
+            </div>
+          </div>
+
+          <div className="account-avatar-controls">
+            {(() => {
+              const canRecrop = Boolean(
+                currentUser.avatar_url && currentUser.avatar_url.startsWith('data:image/')
+              );
+              return (
+                <>
+                  <div
+                    className={`account-avatar-preview ${canRecrop ? 'editable' : ''}`}
+                    onClick={() => {
+                      if (canRecrop && !isUploadingAvatar) {
+                        setFeedback(null);
+                        setCropImageSrc(currentUser.avatar_url);
+                      }
+                    }}
+                    title={canRecrop ? 'Klik untuk sesuaikan crop foto' : undefined}
+                  >
+                    {currentUser.avatar_url ? (
+                      <img
+                        src={currentUser.avatar_url}
+                        alt={displayName}
+                        className="user-avatar-img"
+                      />
+                    ) : (
+                      <span>{initials}</span>
+                    )}
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleAvatarFileChange}
+                    style={{ display: 'none' }}
+                  />
+
+                  <button
+                    type="button"
+                    className="account-avatar-upload-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploadingAvatar}
+                  >
+                    <Camera size={14} />
+                    <span>
+                      {isUploadingAvatar
+                        ? 'Mengunggah...'
+                        : currentUser.avatar_url
+                        ? 'Ubah foto'
+                        : 'Tambah foto'}
+                    </span>
+                  </button>
+
+                  {canRecrop && (
+                    <button
+                      type="button"
+                      className="account-avatar-upload-btn"
+                      onClick={() => {
+                        setFeedback(null);
+                        setCropImageSrc(currentUser.avatar_url);
+                      }}
+                      disabled={isUploadingAvatar}
+                      title="Sesuaikan posisi & crop foto"
+                    >
+                      <Crop size={14} />
+                      <span>Edit</span>
+                    </button>
+                  )}
+
+                  {currentUser.avatar_url && (
+                    <button
+                      type="button"
+                      className="account-avatar-remove-btn"
+                      onClick={handleRemoveAvatar}
+                      disabled={isUploadingAvatar}
+                      title="Hapus foto profil"
+                      aria-label="Hapus foto profil"
+                    >
+                      <Trash2 size={14} />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        </div>
+
         {editableRows.map((row) => {
           const isEditing = editingField === row.key;
           return (
@@ -279,6 +508,13 @@ export default function AccountSettingsTab({
           </div>
         )}
       </div>
+
+      <AvatarCropModal
+        imageSrc={cropImageSrc}
+        isSaving={isUploadingAvatar}
+        onCancel={() => setCropImageSrc(null)}
+        onConfirm={handleConfirmCrop}
+      />
     </div>
   );
 }

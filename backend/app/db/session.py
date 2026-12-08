@@ -1,5 +1,5 @@
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.core.config import settings
 
@@ -56,6 +56,8 @@ def init_db():
     try:
         import app.db.models  # Pastikan semua model ter-import
         Base.metadata.create_all(bind=engine)
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT"))
         print("[Database] Seluruh tabel database PostgreSQL (Neon) berhasil diverifikasi/dibuat.")
     except Exception as e:
         print(f"[Database] Gagal menginisialisasi tabel database: {e}")

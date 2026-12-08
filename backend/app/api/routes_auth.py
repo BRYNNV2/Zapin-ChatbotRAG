@@ -38,6 +38,7 @@ class UpdateProfileRequest(BaseModel):
     username: Optional[str] = None
     email: Optional[EmailStr] = None
     role: Optional[str] = None
+    avatar_url: Optional[str] = None
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
@@ -238,6 +239,8 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
         user.session_token = token
         if not user.full_name and full_name:
             user.full_name = full_name
+        if not user.avatar_url and user_info.get("picture"):
+            user.avatar_url = user_info["picture"]
         db.commit()
         db.refresh(user)
         return AuthResponse(
@@ -264,6 +267,7 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
             username=clean_username,
             email=clean_email,
             full_name=full_name,
+            avatar_url=user_info.get("picture"),
             password_hash=hash_password(random_pw),
             role="Peneliti / Mahasiswa Budaya",
             session_token=token
@@ -339,6 +343,24 @@ def update_me(
         if len(clean_role) > 60:
             raise HTTPException(status_code=400, detail="Peran maksimal 60 karakter.")
         current_user.role = clean_role
+
+    if req.avatar_url is not None:
+        val = req.avatar_url.strip()
+        if val == "":
+            current_user.avatar_url = None
+        else:
+            allowed_prefixes = (
+                "data:image/jpeg;base64,",
+                "data:image/png;base64,",
+                "data:image/webp;base64,",
+                "https://"
+            )
+            if not val.startswith(allowed_prefixes) or len(val) > 350000:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Format atau ukuran foto profil tidak valid (gunakan JPG/PNG/WebP)."
+                )
+            current_user.avatar_url = val
 
     db.commit()
     db.refresh(current_user)
