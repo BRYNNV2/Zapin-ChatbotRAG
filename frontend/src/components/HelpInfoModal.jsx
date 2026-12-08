@@ -20,7 +20,8 @@ const SECTION_META = {
 };
 
 const SHORTCUTS = [
-  { action: 'Mulai obrolan baru', keys: ['Ctrl', 'K'] },
+  { action: 'Mulai obrolan baru', keys: ['Ctrl', 'Shift', 'O'] },
+  { action: 'Cari obrolan', keys: ['Ctrl', 'K'] },
   { action: 'Buka daftar pintasan keyboard', keys: ['Ctrl', '/'] },
   { action: 'Kirim pertanyaan ke ZAPIN', keys: ['Enter'] },
   { action: 'Buat baris baru di kotak pesan', keys: ['Shift', 'Enter'] },
@@ -103,28 +104,48 @@ function HelpInfoModalContent({ section, onClose }) {
         <div className="help-modal-body">
           {section === 'help-center' && (
             <div className="help-guide-list">
+              <div className="help-legal-meta">
+                Panduan singkat penggunaan asisten budaya Tari Zapin Melayu Riau
+              </div>
               <div className="help-guide-item">
                 <strong>1. Ajukan Pertanyaan Budaya Zapin Riau</strong>
                 <p>
-                  Ketik pertanyaan seputar sejarah akulturasi, ragam gerak (Tahto, Pecah,
-                  Siku Keluang, Tahtim), alat musik pengiring (Gambus dan Marwas), atau
-                  busana Tari Zapin Melayu Riau.
+                  Ketik pertanyaan seputar sejarah akulturasi Hadramaut dan Melayu Riau, makna
+                  estetika, ragam gerak (Tahto, Pecah, Siku Keluang, Tahtim), alat musik
+                  pengiring (Gambus dan Marwas), serta tata busana Tari Zapin.
                 </p>
               </div>
               <div className="help-guide-item">
-                <strong>2. Verifikasi Sumber melalui Sitasi [1]–[4]</strong>
+                <strong>2. Verifikasi Sumber melalui Sitasi [1]–[4] &amp; Bar Rujukan</strong>
                 <p>
-                  Klik angka sitasi pada jawaban atau tombol <em>Bar Rujukan</em> untuk
-                  membuka kutipan teks asli dokumen PDF, nomor halaman, serta skor
-                  kemiripan semantik (<em>Cosine Similarity</em>).
+                  Klik angka sitasi pada jawaban atau tombol <em>Bar Rujukan</em> di bilah atas
+                  untuk membuka kutipan teks asli dokumen PDF tervalidasi, nomor halaman, serta
+                  skor kemiripan semantik (<em>Cosine Similarity</em>).
                 </p>
               </div>
               <div className="help-guide-item">
                 <strong>3. Mode Tamu vs Akun Terdaftar</strong>
                 <p>
-                  Pengguna tamu dapat langsung bertanya tanpa menyimpan riwayat ke server.
-                  Masuk dengan akun atau Google OAuth untuk menyimpan riwayat obrolan secara
-                  otomatis dengan penamaan topik cerdas.
+                  Pengguna tamu dapat langsung bertanya tanpa menyimpan riwayat ke server. Masuk
+                  menggunakan akun atau Google OAuth 2.0 untuk menyimpan seluruh riwayat
+                  obrolan secara persisten di PostgreSQL beserta judul topik otomatis.
+                </p>
+              </div>
+              <div className="help-guide-item">
+                <strong>4. Cari Obrolan (Ctrl+K), Pin, Arsip &amp; Ekspor</strong>
+                <p>
+                  Gunakan menu <em>Cari obrolan</em> atau tekan <code>Ctrl + K</code> untuk
+                  menemukan percakapan lama dengan cepat. Anda juga dapat menyematkan, mengubah
+                  judul, mengarsipkan percakapan di sidebar, maupun mengekspor seluruh riwayat
+                  ke file JSON melalui menu Pengaturan.
+                </p>
+              </div>
+              <div className="help-guide-item">
+                <strong>5. Pengaturan Tampilan &amp; Pintasan Keyboard</strong>
+                <p>
+                  Sesuaikan tema (Terang/Gelap/Sistem), ukuran teks obrolan (Kecil/Normal/Besar),
+                  tampilan sitasi <code>[1][2]</code>, serta perilaku tombol <code>Enter</code>{' '}
+                  di menu <em>Pengaturan</em>.
                 </p>
               </div>
             </div>
@@ -150,27 +171,61 @@ function HelpInfoModalContent({ section, onClose }) {
 
           {section === 'terms' && (
             <div className="help-legal-content">
+              <div className="help-legal-meta">
+                Terakhir diperbarui: 2026 • ZAPIN AI Cultural Assistant
+              </div>
               <div className="help-legal-block">
-                <h4>1. Tujuan Penggunaan</h4>
+                <h4>1. Tujuan &amp; Ruang Lingkup Layanan</h4>
                 <p>
-                  ZAPIN disediakan sebagai asisten tanya jawab berbasis riset akademik
-                  untuk membantu pelajar, peneliti, dan masyarakat memahami seni budaya
-                  Tari Zapin Melayu Riau berdasarkan literatur rujukan tervalidasi.
+                  ZAPIN merupakan sistem asisten tanya jawab berbasis riset akademik yang
+                  dikembangkan untuk membantu pelajar, peneliti, budayawan, dan masyarakat umum
+                  mengakses pengetahuan seni budaya Tari Zapin Melayu Riau secara interaktif,
+                  terstruktur, dan dapat ditelusuri ke sumber ilmiah.
                 </p>
               </div>
               <div className="help-legal-block">
-                <h4>2. Keterbatasan Jawaban RAG</h4>
+                <h4>2. Korpus Pengetahuan Tari Zapin Tervalidasi</h4>
                 <p>
-                  Seluruh jawaban disintesis dari korpus dokumen referensi yang tersedia.
-                  Apabila topik pertanyaan berada di luar cakupan korpus, sistem akan
-                  memberikan pemberitahuan agar pengguna tetap merujuk sumber ilmiah primer.
+                  Seluruh jawaban sistem bersumber dari koleksi dokumen referensi budaya Tari Zapin
+                  yang telah dikurasi dan diindeks ke dalam pangkalan vektor menggunakan model{' '}
+                  <em>Dense Semantic Retrieval</em> Sentence-BERT. Setiap klaim utama dilengkapi
+                  tautan sitasi <code>[1]–[4]</code> yang merujuk pada halaman naskah sumber.
                 </p>
               </div>
               <div className="help-legal-block">
-                <h4>3. Etika Pengguna</h4>
+                <h4>3. Keterbatasan Jawaban Berbasis RAG &amp; Mekanisme Fallback</h4>
                 <p>
-                  Pengguna diharapkan menggunakan layanan secara wajar untuk kepentingan
-                  edukasi, kajian budaya, dan dokumentasi akademik.
+                  Sistem bekerja dengan memadukan konteks hasil temu kembali (<em>Top-4 Chunks</em>{' '}
+                  dengan ambang batas kemiripan kosinus ≥ 0,30) dan model bahasa Google Gemini.
+                  Apabila pertanyaan berada di luar domain Tari Zapin atau tidak ditemukan rujukan
+                  yang memadai di korpus, sistem mengaktifkan respons <em>fallback</em> untuk
+                  mencegah informasi karangan dan menganjurkan verifikasi ke literatur primer.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>4. Akun Pengguna, Sesi &amp; Riwayat Percakapan</h4>
+                <p>
+                  Pengguna dapat memilih menggunakan mode tamu tanpa penyimpanan basis data atau
+                  mendaftar akun untuk menyinkronkan riwayat percakapan. Pengguna bertanggung jawab
+                  menjaga kerahasiaan kata sandi serta kredensial akun yang digunakan untuk masuk
+                  ke sistem.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>5. Etika Penggunaan &amp; Penghargaan Sumber Ilmiah</h4>
+                <p>
+                  Layanan ini ditujukan untuk kepentingan pendidikan, pelestarian warisan budaya
+                  takbenda, serta penelitian ilmiah. Pengguna diharapkan memanfaatkan informasi
+                  secara bertanggung jawab dan tetap mencantumkan sitasi naskah sumber asli apabila
+                  mengutip hasil jawaban untuk karya tulis akademik.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>6. Pengembangan &amp; Pembaruan Layanan</h4>
+                <p>
+                  Fitur antarmuka, koleksi dokumen referensi, serta parameter pemrosesan RAG dapat
+                  diperbarui sewaktu-waktu seiring pengembangan penelitian tugas akhir guna
+                  meningkatkan akurasi relevansi dan kenyamanan pengguna.
                 </p>
               </div>
             </div>
@@ -178,26 +233,60 @@ function HelpInfoModalContent({ section, onClose }) {
 
           {section === 'privacy' && (
             <div className="help-legal-content">
+              <div className="help-legal-meta">
+                Terakhir diperbarui: 2026 • Transparansi Data &amp; Privasi Pengguna ZAPIN
+              </div>
               <div className="help-legal-block">
                 <h4>1. Data Akun &amp; Autentikasi</h4>
                 <p>
-                  Informasi dasar akun (nama tampilan, username, email, atau profil dasar
-                  Google OAuth 2.0) hanya digunakan untuk mengelola akses sesi pengguna.
+                  Informasi akun yang dikumpulkan meliputi nama tampilan, username, alamat email,
+                  atau profil dasar dari Google OAuth 2.0 untuk kebutuhan identifikasi sesi. Kata
+                  sandi akun tidak pernah disimpan dalam bentuk teks biasa, melainkan dienkripsi
+                  menggunakan hashing kriptografis PBKDF2-HMAC-SHA256 beserta <em>salt</em> unik.
                 </p>
               </div>
               <div className="help-legal-block">
-                <h4>2. Riwayat Percakapan</h4>
+                <h4>2. Penyimpanan Riwayat Percakapan</h4>
                 <p>
-                  Percakapan pengguna terdaftar disimpan pada basis data PostgreSQL (Neon)
-                  agar dapat diakses kembali. Pada mode tamu, percakapan berjalan sementara
-                  di peramban dan tidak disimpan persisten di basis data.
+                  Untuk pengguna terdaftar, riwayat pertanyaan, jawaban asisten, dan metadata sitasi
+                  sumber disimpan pada basis data relasional PostgreSQL (Neon) agar dapat diakses
+                  lintas sesi. Pada mode tamu (tanpa login), percakapan hanya berada sementara di
+                  memori peramban dan tidak disimpan secara persisten di basis data server.
                 </p>
               </div>
               <div className="help-legal-block">
-                <h4>3. Preferensi Lokal</h4>
+                <h4>3. Pemrosesan Kueri Kecerdasan Buatan</h4>
                 <p>
-                  Pengaturan tema tampilan (terang/gelap) dan preferensi sitasi disimpan
-                  secara lokal pada peramban Anda (<code>localStorage</code>).
+                  Pertanyaan yang dikirimkan dipetakan menjadi vektor semantik menggunakan model{' '}
+                  Sentence-BERT (<code>paraphrase-multilingual-MiniLM-L12-v2</code>) lalu disintesis
+                  bersama konteks korpus oleh Google Gemini API. Data percakapan pengguna tidak
+                  digunakan untuk melatih ulang model bahasa dasar dari awal.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>4. Preferensi &amp; Cache Lokal Browser</h4>
+                <p>
+                  Pengaturan tema (terang/gelap/sistem), ukuran teks obrolan, opsi sitasi, status
+                  pin/arsip, serta cache daftar judul sesi disimpan secara lokal di peramban (
+                  <code>localStorage</code>) guna mempercepat tampilan antarmuka saat halaman dimuat
+                  ulang.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>5. Kendali &amp; Hak Pengguna</h4>
+                <p>
+                  Melalui menu <em>Pengaturan → Data &amp; Privasi</em> maupun <em>Akun</em>, Anda
+                  memiliki kendali penuh untuk mengekspor seluruh riwayat obrolan ke format JSON,
+                  menghapus semua riwayat percakapan tanpa menghapus akun, atau menghapus akun
+                  beserta seluruh datanya secara permanen.
+                </p>
+              </div>
+              <div className="help-legal-block">
+                <h4>6. Keamanan &amp; Pembatasan Akses Data</h4>
+                <p>
+                  Setiap permintaan riwayat, ekspor, maupun pengelolaan akun divalidasi melalui
+                  token sesi terautentikasi (<em>Bearer Token</em>) sehingga data percakapan terisolasi
+                  hanya untuk pemilik akun masing-masing.
                 </p>
               </div>
             </div>

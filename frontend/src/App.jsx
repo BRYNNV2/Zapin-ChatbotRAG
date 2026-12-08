@@ -7,6 +7,43 @@ import AuthModal from './components/AuthModal';
 import SettingsPage from './components/SettingsPage';
 import SettingsModal from './components/SettingsModal';
 
+const getSessionsCacheKey = (userId) => `zapin_sessions_cache_${userId}`;
+
+const readSessionsCache = (userId) => {
+  if (!userId) return [];
+  try {
+    const raw = localStorage.getItem(getSessionsCacheKey(userId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeSessionsCache = (userId, list) => {
+  if (!userId || !Array.isArray(list)) return;
+  try {
+    const compact = list
+      .filter((s) => s && s.id && !String(s.id).startsWith('guest-'))
+      .map((s) => ({
+        id: s.id,
+        user_id: s.user_id ?? userId,
+        title: s.title || 'Obrolan Baru',
+        created_at: s.created_at || null,
+        updated_at: s.updated_at || null,
+        message_count: Number(s.message_count || 0)
+      }));
+    localStorage.setItem(getSessionsCacheKey(userId), JSON.stringify(compact));
+  } catch {}
+};
+
+const clearSessionsCache = (userId) => {
+  if (!userId) return;
+  try {
+    localStorage.removeItem(getSessionsCacheKey(userId));
+  } catch {}
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('chat');
   const [previousTab, setPreviousTab] = useState('chat');
@@ -48,8 +85,18 @@ export default function App() {
     }
   };
 
-  // Riwayat percakapan (sinkron dengan database PostgreSQL Neon)
-  const [sessions, setSessions] = useState([]);
+  // Riwayat percakapan (cache instan per-user + sinkronisasi database PostgreSQL Neon)
+  const [sessions, setSessions] = useState(() => {
+    try {
+      const token = localStorage.getItem('zapin_token');
+      const rawUser = localStorage.getItem('zapin_user');
+      const savedUser = rawUser ? JSON.parse(rawUser) : null;
+      if (token && savedUser?.id) {
+        return readSessionsCache(savedUser.id);
+      }
+    } catch {}
+    return [];
+  });
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -111,7 +158,7 @@ export default function App() {
   const [highlightedCitationId, setHighlightedCitationId] = useState(null);
 
   // Fetch daftar sesi dari PostgreSQL (Neon) tanpa otomatis membuka percakapan lama
-  const fetchSessions = async (token = authToken) => {
+  const fetchSessions = async (token = authToken, userId = currentUser?.id) => {
     // Mode tamu (belum login): riwayat percakapan hanya disimpan sementara di memori React
     if (!token) {
       setSessions([]);
@@ -127,6 +174,9 @@ export default function App() {
         const data = await res.json();
         if (data.sessions) {
           setSessions(data.sessions);
+          if (userId) {
+            writeSessionsCache(userId, data.sessions);
+          }
         }
       }
     } catch (err) {
@@ -136,7 +186,7 @@ export default function App() {
 
   useEffect(() => {
     if (authToken) {
-      fetchSessions(authToken);
+      fetchSessions(authToken, currentUser?.id);
     } else {
       setSessions([]);
       setActiveSessionId(null);
@@ -144,17 +194,24 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (authToken && currentUser?.id) {
+      writeSessionsCache(currentUser.id, sessions);
+    }
+  }, [sessions, authToken, currentUser?.id]);
+
   // Handler Auth Berhasil: muat daftar riwayat ke sidebar, tetapi tetap mulai dari percakapan baru
   const handleAuthSuccess = (user, token) => {
     setCurrentUser(user);
     setAuthToken(token);
     localStorage.setItem('zapin_user', JSON.stringify(user));
     localStorage.setItem('zapin_token', token);
+    setSessions(readSessionsCache(user?.id));
     setActiveSessionId(null);
     setMessages([]);
     setActiveSources([]);
     setDrawerOpen(false);
-    fetchSessions(token);
+    fetchSessions(token, user?.id);
   };
 
   // Handler Logout
@@ -169,6 +226,7 @@ export default function App() {
     } catch (err) {
       console.warn('Logout error:', err.message);
     }
+    clearSessionsCache(currentUser?.id);
     setCurrentUser(null);
     setAuthToken('');
     localStorage.removeItem('zapin_user');
@@ -189,6 +247,7 @@ export default function App() {
   };
 
   const handleAccountDeleted = () => {
+    clearSessionsCache(currentUser?.id);
     setCurrentUser(null);
     setAuthToken('');
     try {
@@ -204,6 +263,7 @@ export default function App() {
   };
 
   const handleClearAllSessions = () => {
+    clearSessionsCache(currentUser?.id);
     setSessions([]);
     setActiveSessionId(null);
     setMessages([]);

@@ -3,7 +3,8 @@ from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, selectinload
 from app.db.session import get_db
 from app.db.models import Conversation, ChatMessage, User
 from app.api.routes_auth import get_current_user_optional, get_current_user
@@ -33,16 +34,25 @@ def list_sessions(
             "sessions": []
         }
 
-    sessions = db.query(Conversation)\
-        .filter(Conversation.user_id == current_user.id)\
-        .order_by(Conversation.updated_at.desc())\
-        .limit(50)\
+    rows = (
+        db.query(Conversation, func.count(ChatMessage.id).label("message_count"))
+        .outerjoin(ChatMessage, ChatMessage.conversation_id == Conversation.id)
+        .filter(Conversation.user_id == current_user.id)
+        .group_by(Conversation.id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(50)
         .all()
+    )
+
+    serialized = [
+        conv.to_dict(include_messages=False, message_count=int(msg_count or 0))
+        for conv, msg_count in rows
+    ]
 
     return {
         "status": "success",
-        "total": len(sessions),
-        "sessions": [s.to_dict() for s in sessions]
+        "total": len(serialized),
+        "sessions": serialized
     }
 
 @router.post("")
@@ -84,7 +94,7 @@ def create_session(
     return {
         "status": "success",
         "message": "Sesi percakapan berhasil dibuat.",
-        "session": new_session.to_dict()
+        "session": new_session.to_dict(include_messages=False, message_count=0)
     }
 
 @router.get("/export")
@@ -97,6 +107,7 @@ def export_all_sessions(
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
     sessions = db.query(Conversation)\
+        .options(selectinload(Conversation.messages))\
         .filter(Conversation.user_id == current_user.id)\
         .order_by(Conversation.updated_at.desc())\
         .all()
@@ -143,7 +154,10 @@ def get_session_detail(
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
-    session = db.query(Conversation).filter(Conversation.id == session_id).first()
+    session = db.query(Conversation)\
+        .options(selectinload(Conversation.messages))\
+        .filter(Conversation.id == session_id)\
+        .first()
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
@@ -167,7 +181,10 @@ def update_session(
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
-    session = db.query(Conversation).filter(Conversation.id == session_id).first()
+    session = db.query(Conversation)\
+        .options(selectinload(Conversation.messages))\
+        .filter(Conversation.id == session_id)\
+        .first()
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
@@ -194,7 +211,10 @@ def delete_session(
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
-    session = db.query(Conversation).filter(Conversation.id == session_id).first()
+    session = db.query(Conversation)\
+        .options(selectinload(Conversation.messages))\
+        .filter(Conversation.id == session_id)\
+        .first()
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 

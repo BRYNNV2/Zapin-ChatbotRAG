@@ -45,14 +45,19 @@ class Conversation(Base):
     user = relationship("User", back_populates="conversations")
     messages = relationship("ChatMessage", back_populates="conversation", cascade="all, delete-orphan", order_by="ChatMessage.created_at")
 
-    def to_dict(self, include_messages=False):
+    def to_dict(self, include_messages=False, message_count=None):
+        resolved_count = (
+            message_count
+            if message_count is not None
+            else (len(self.messages) if self.messages else 0)
+        )
         data = {
             "id": self.id,
             "user_id": self.user_id,
             "title": self.title,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
-            "message_count": len(self.messages) if self.messages else 0
+            "message_count": resolved_count
         }
         if include_messages and self.messages:
             data["messages"] = [m.to_dict() for m in self.messages]
