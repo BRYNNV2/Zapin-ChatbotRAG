@@ -602,6 +602,7 @@ export default function App() {
           query: queryText,
           top_k: ragParams.top_k,
           threshold: ragParams.threshold,
+          language: userPrefs.language || 'auto',
           session_id:
             currentSessionId && !String(currentSessionId).startsWith('guest-')
               ? currentSessionId

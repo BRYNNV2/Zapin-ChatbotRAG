@@ -757,6 +757,7 @@ export default function SettingsModal({
                         <option value="auto">Deteksi otomatis</option>
                         <option value="id">Bahasa Indonesia</option>
                         <option value="ms">Melayu Riau</option>
+                        <option value="en">English</option>
                       </select>
                       <ChevronDown size={15} className="settings-clean-select-icon" />
                     </div>

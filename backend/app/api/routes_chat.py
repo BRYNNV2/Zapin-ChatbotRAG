@@ -14,6 +14,7 @@ class ChatRequest(BaseModel):
     query: str = Field(..., description="Pertanyaan seputar budaya Zapin")
     top_k: Optional[int] = Field(4, description="Jumlah konteks teratas yang diambil")
     threshold: Optional[float] = Field(0.30, description="Ambang batas kemiripan semantik")
+    language: Optional[str] = Field("auto", description="Preferensi bahasa respons (auto/id/ms/en)")
     session_id: Optional[str] = Field(None, description="ID sesi percakapan untuk disimpan di database")
 
 class CompareRequest(BaseModel):
@@ -31,7 +32,8 @@ def ask_zapin_assistant(req: ChatRequest, db: Session = Depends(get_db)):
         response = rag_service.generate_response(
             query=clean_q,
             top_k=req.top_k,
-            threshold=req.threshold
+            threshold=req.threshold,
+            language=req.language
         )
 
         suggested_title = rag_service.generate_conversation_title(

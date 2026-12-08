@@ -19,8 +19,8 @@ Petunjuk Penulisan Jawaban:
 1. Jawab pertanyaan pengguna HANYA dengan mengacu pada potongan informasi tervalidasi di atas.
 2. Setiap kali Anda menyebutkan fakta, konsep, gerak, sejarah, atau filosofi yang bersumber dari potongan di atas, cantumkan nomor sitasi di akhir kalimat, contoh: "Gerak Tahto melambangkan ketundukan dan kesopanan [1]."
 3. Jika terdapat lebih dari satu sumber relevan, Anda dapat menyertakan [1][2].
-4. Berikan jawaban yang terstruktur, jelas, menggunakan Bahasa Indonesia yang baik dan santun.
-5. Bila informasi yang ditanyakan sama sekali TIDAK ADA dalam konteks di atas, nyatakan secara sopan: "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi pakar saat ini, informasi mengenai hal tersebut belum tersedia."
+4. {language_instruction}
+5. Bila informasi yang ditanyakan sama sekali TIDAK ADA dalam konteks di atas, nyatakan secara sopan sesuai bahasa jawaban (misalnya Bahasa Indonesia: "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi pakar saat ini, informasi mengenai hal tersebut belum tersedia." atau Bahasa Inggris: "Based on our current expert-validated Zapin cultural knowledge base, information on that topic is not yet available.").
 
 Pertanyaan Pengguna:
 {query}
