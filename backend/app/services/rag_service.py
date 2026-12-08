@@ -71,8 +71,43 @@ class RAGService:
 
         return "\n".join(context_lines), source_references
 
+    @staticmethod
+    def _extract_candidate_text(candidate: Dict[str, Any]) -> str:
+        """Menggabungkan seluruh parts teks valid dari candidate Gemini dan mengabaikan part thought."""
+        parts = candidate.get("content", {}).get("parts", []) or []
+        text_chunks = [
+            p.get("text", "")
+            for p in parts
+            if not p.get("thought") and p.get("text")
+        ]
+        return "".join(text_chunks).strip()
+
+    def _call_gemini_contents(
+        self,
+        model_name: str,
+        contents: List[Dict[str, Any]],
+        timeout: int = 30
+    ) -> requests.Response:
+        """Mengirim payload contents ke endpoint generateContent Gemini."""
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        return requests.post(
+            url,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self._api_key
+            },
+            json={
+                "contents": contents,
+                "generationConfig": {
+                    "maxOutputTokens": 4096,
+                    "temperature": 0.3
+                }
+            },
+            timeout=timeout
+        )
+
     def _generate_with_gemini(self, prompt: str) -> str:
-        """Memanggil Google Gemini REST API dengan timeout cepat dan fallback model aktif."""
+        """Memanggil Google Gemini REST API dengan timeout memadai, multi-part extraction, dan auto-continuation."""
         raw_candidates = [
             settings.GEMINI_MODEL,
             "gemini-3.6-flash",
@@ -85,25 +120,52 @@ class RAGService:
 
         last_error = None
         for model_name in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
             try:
-                resp = requests.post(
-                    url,
-                    headers={
-                        "Content-Type": "application/json",
-                        "x-goog-api-key": self._api_key
-                    },
-                    json={"contents": [{"parts": [{"text": prompt}]}]},
-                    timeout=18
-                )
+                initial_contents = [{"role": "user", "parts": [{"text": prompt}]}]
+                resp = self._call_gemini_contents(model_name, initial_contents, timeout=30)
                 if resp.status_code == 200:
                     data = resp.json()
                     candidates = data.get("candidates") or []
                     if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts and parts[0].get("text"):
+                        cand = candidates[0]
+                        parts = cand.get("content", {}).get("parts", []) or []
+                        finish_reason = cand.get("finishReason", "")
+                        full_text = self._extract_candidate_text(cand)
+                        if full_text:
+                            print(
+                                f"[RAGService] Model {model_name} finishReason={finish_reason} "
+                                f"parts={len(parts)} chars={len(full_text)}"
+                            )
+                            if finish_reason == "MAX_TOKENS":
+                                cont_contents = [
+                                    {"role": "user", "parts": [{"text": prompt}]},
+                                    {"role": "model", "parts": [{"text": full_text}]},
+                                    {
+                                        "role": "user",
+                                        "parts": [
+                                            {
+                                                "text": (
+                                                    "Lanjutkan tepat dari akhir jawaban Anda sebelumnya "
+                                                    "hingga selesai, tanpa mengulang kalimat yang sudah ditulis."
+                                                )
+                                            }
+                                        ]
+                                    }
+                                ]
+                                try:
+                                    cont_resp = self._call_gemini_contents(model_name, cont_contents, timeout=30)
+                                    if cont_resp.status_code == 200:
+                                        cont_cands = cont_resp.json().get("candidates") or []
+                                        if cont_cands:
+                                            cont_text = self._extract_candidate_text(cont_cands[0])
+                                            if cont_text:
+                                                sep = "" if (full_text[-1].isspace() or cont_text[0] in ".,;:!?)]") else " "
+                                                full_text = f"{full_text}{sep}{cont_text}".strip()
+                                except Exception as cont_e:
+                                    print(f"[RAGService] Peringatan auto-continuation {model_name}: {cont_e}")
+
                             self._last_llm_model = model_name
-                            return parts[0]["text"].strip()
+                            return full_text
                     last_error = RuntimeError(f"Model {model_name} mengembalikan respons kosong.")
                     print(f"[RAGService] {last_error} Pindah ke model berikutnya...")
                 else:

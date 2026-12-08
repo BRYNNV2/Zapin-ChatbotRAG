@@ -9,7 +9,12 @@ import {
   Smile,
   ChevronDown,
   LogOut,
-  ArrowUpRight
+  ArrowUpRight,
+  ArrowLeft,
+  Gauge,
+  Zap,
+  Database,
+  Download
 } from 'lucide-react';
 import AccountSettingsTab from './AccountSettingsTab';
 
@@ -37,8 +42,10 @@ export default function SettingsModal({
   onUserUpdated,
   onAccountDeleted,
   onLogout,
+  onClearAllSessions,
   userPrefs = {
     theme: 'light',
+    fontSize: 'normal',
     language: 'auto',
     showCitations: true,
     enterToSend: true,
@@ -49,10 +56,37 @@ export default function SettingsModal({
   const [activeTab, setActiveTab] = useState(initialTab || 'account');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // State Ubah Kata Sandi (Tab Keamanan dan masuk)
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [securityFeedback, setSecurityFeedback] = useState(null);
+
+  // State Statistik Penggunaan (Tab Penggunaan)
+  const [usageStats, setUsageStats] = useState(null);
+  const [isLoadingUsage, setIsLoadingUsage] = useState(false);
+  const [usageError, setUsageError] = useState('');
+
+  // State Data & Privasi
+  const [isExporting, setIsExporting] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [isClearingHistory, setIsClearingHistory] = useState(false);
+  const [privacyFeedback, setPrivacyFeedback] = useState(null);
+
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab || 'account');
       setSearchQuery('');
+      setShowPasswordForm(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSecurityFeedback(null);
+      setConfirmClearHistory(false);
+      setPrivacyFeedback(null);
+      setUsageError('');
     }
   }, [isOpen, initialTab]);
 
@@ -65,6 +99,41 @@ export default function SettingsModal({
     return () => window.removeEventListener('keydown', handleEsc);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'usage' || !authToken) return;
+
+    let cancelled = false;
+    const fetchUsage = async () => {
+      setIsLoadingUsage(true);
+      setUsageError('');
+      try {
+        const res = await fetch('http://localhost:8000/api/auth/usage', {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || 'Gagal memuat statistik penggunaan.');
+        }
+        if (!cancelled) {
+          setUsageStats(data.usage || null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setUsageError(err.message || 'Tidak dapat terhubung ke server backend.');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingUsage(false);
+        }
+      }
+    };
+
+    fetchUsage();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab, authToken]);
+
   if (!isOpen || !currentUser) return null;
 
   const updatePref = (key, value) => {
@@ -72,21 +141,174 @@ export default function SettingsModal({
     setUserPrefs((prev) => ({ ...prev, [key]: value }));
   };
 
+  const handlePasswordSubmit = async (e) => {
+    e.preventDefault();
+    setSecurityFeedback(null);
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setSecurityFeedback({ type: 'error', message: 'Semua kolom kata sandi wajib diisi.' });
+      return;
+    }
+    if (newPassword.length < 6) {
+      setSecurityFeedback({ type: 'error', message: 'Kata sandi baru minimal 6 karakter.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setSecurityFeedback({ type: 'error', message: 'Konfirmasi kata sandi baru tidak cocok.' });
+      return;
+    }
+    if (!authToken) {
+      setSecurityFeedback({ type: 'error', message: 'Token sesi tidak ditemukan. Silakan masuk ulang.' });
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/password', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSecurityFeedback({
+          type: 'error',
+          message: data.detail || 'Gagal memperbarui kata sandi.'
+        });
+        return;
+      }
+
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPasswordForm(false);
+      setSecurityFeedback({
+        type: 'success',
+        message: data.message || 'Kata sandi berhasil diperbarui.'
+      });
+    } catch {
+      setSecurityFeedback({
+        type: 'error',
+        message: 'Tidak dapat terhubung ke server backend.'
+      });
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleExportSessions = async () => {
+    if (!authToken) {
+      setPrivacyFeedback({ type: 'error', message: 'Token sesi tidak ditemukan.' });
+      return;
+    }
+
+    setIsExporting(true);
+    setPrivacyFeedback(null);
+    try {
+      const res = await fetch('http://localhost:8000/api/chat/sessions/export', {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPrivacyFeedback({
+          type: 'error',
+          message: data.detail || 'Gagal mengekspor riwayat percakapan.'
+        });
+        return;
+      }
+
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'zapin-riwayat-obrolan.json';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      setPrivacyFeedback({
+        type: 'success',
+        message: `Berhasil mengekspor ${data.total_sessions ?? 0} sesi percakapan ke JSON.`
+      });
+    } catch {
+      setPrivacyFeedback({
+        type: 'error',
+        message: 'Tidak dapat terhubung ke server backend.'
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleClearAllHistory = async () => {
+    if (!authToken) {
+      setPrivacyFeedback({ type: 'error', message: 'Token sesi tidak ditemukan.' });
+      return;
+    }
+
+    setIsClearingHistory(true);
+    setPrivacyFeedback(null);
+    try {
+      const res = await fetch('http://localhost:8000/api/chat/sessions/all', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPrivacyFeedback({
+          type: 'error',
+          message: data.detail || 'Gagal menghapus riwayat percakapan.'
+        });
+        return;
+      }
+
+      if (onClearAllSessions) {
+        onClearAllSessions();
+      }
+      setConfirmClearHistory(false);
+      setUsageStats(null);
+      setPrivacyFeedback({
+        type: 'success',
+        message: data.message || 'Seluruh riwayat percakapan berhasil dihapus.'
+      });
+    } catch {
+      setPrivacyFeedback({
+        type: 'error',
+        message: 'Tidak dapat terhubung ke server backend.'
+      });
+    } finally {
+      setIsClearingHistory(false);
+    }
+  };
+
   const initials = getInitials(currentUser);
   const displayName = currentUser.full_name || currentUser.username || 'Pengguna';
 
   const accountItems = [
     {
+      id: 'security',
+      label: 'Keamanan dan masuk',
+      keywords: 'keamanan masuk sandi password sesi login sinkronisasi keluar',
+      icon: <ShieldCheck size={16} />
+    },
+    {
       id: 'account',
       label: 'Akun',
-      keywords: 'akun profil nama username email',
+      keywords: 'akun profil nama username email hapus',
       icon: <UserCircle size={16} />
     },
     {
-      id: 'security',
-      label: 'Keamanan',
-      keywords: 'keamanan sesi login sinkronisasi keluar',
-      icon: <ShieldCheck size={16} />
+      id: 'usage',
+      label: 'Penggunaan',
+      keywords: 'penggunaan statistik sesi pertanyaan dokumen korpus chunks sbert gemini',
+      icon: <Gauge size={16} />
     }
   ];
 
@@ -100,14 +322,29 @@ export default function SettingsModal({
     {
       id: 'appearance',
       label: 'Tampilan',
-      keywords: 'tampilan tema terang gelap sistem',
+      keywords: 'tampilan tema terang gelap sistem ukuran teks font obrolan',
       icon: <Sun size={16} />
     },
     {
       id: 'personalization',
       label: 'Personalisasi',
-      keywords: 'personalisasi sitasi enter panel rujukan obrolan',
+      keywords: 'personalisasi sitasi panel rujukan obrolan',
       icon: <Smile size={16} />
+    },
+    {
+      id: 'keyboard',
+      label: 'Keyboard',
+      keywords: 'keyboard pintasan shortcut enter kirim pesan obrolan baru',
+      icon: <Zap size={16} />
+    }
+  ];
+
+  const privacyItems = [
+    {
+      id: 'privacy',
+      label: 'Data & Privasi',
+      keywords: 'data privasi ekspor json hapus riwayat percakapan neon postgresql rag',
+      icon: <Database size={16} />
     }
   ];
 
@@ -122,10 +359,22 @@ export default function SettingsModal({
 
   const visibleAccountItems = filterItems(accountItems);
   const visibleAppItems = filterItems(appItems);
+  const visiblePrivacyItems = filterItems(privacyItems);
   const showProfileRow =
     !q ||
     displayName.toLowerCase().includes(q) ||
     'profil'.includes(q);
+
+  const keyboardShortcuts = [
+    { label: 'Obrolan baru', keys: ['Ctrl', 'Shift', 'O'] },
+    { label: 'Cari obrolan', keys: ['Ctrl', 'K'] },
+    { label: 'Buka Pengaturan', keys: ['Ctrl', ','] },
+    { label: 'Sembunyikan / tampilkan sidebar', keys: ['Ctrl', 'B'] },
+    { label: 'Buka / tutup Bar Rujukan', keys: ['Ctrl', 'Shift', 'R'] },
+    { label: 'Kirim pesan', keys: ['Enter'] },
+    { label: 'Baris baru pada pesan', keys: ['Shift', 'Enter'] },
+    { label: 'Tutup modal / panel', keys: ['Esc'] }
+  ];
 
   return (
     <div className="settings-modal-backdrop animate-fade-in" onClick={onClose}>
@@ -138,7 +387,15 @@ export default function SettingsModal({
       >
         {/* Sidebar Kiri Modal Pengaturan */}
         <aside className="settings-modal-sidebar">
-          <div className="settings-modal-title">Pengaturan</div>
+          <button
+            type="button"
+            className="settings-modal-back-btn"
+            onClick={onClose}
+            title="Kembali ke aplikasi"
+          >
+            <ArrowLeft size={16} />
+            <span>Kembali ke aplikasi</span>
+          </button>
 
           <div className="settings-modal-search">
             <Search size={15} className="settings-modal-search-icon" />
@@ -200,9 +457,29 @@ export default function SettingsModal({
               </div>
             )}
 
-            {!showProfileRow && visibleAccountItems.length === 0 && visibleAppItems.length === 0 && (
-              <div className="settings-modal-empty">Menu tidak ditemukan.</div>
+            {visiblePrivacyItems.length > 0 && (
+              <div className="settings-modal-group">
+                <div className="settings-modal-group-label">Data &amp; Privasi</div>
+                {visiblePrivacyItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`settings-modal-nav-item ${activeTab === item.id ? 'active' : ''}`}
+                    onClick={() => setActiveTab(item.id)}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
             )}
+
+            {!showProfileRow &&
+              visibleAccountItems.length === 0 &&
+              visibleAppItems.length === 0 &&
+              visiblePrivacyItems.length === 0 && (
+                <div className="settings-modal-empty">Menu tidak ditemukan.</div>
+              )}
           </div>
         </aside>
 
@@ -230,10 +507,16 @@ export default function SettingsModal({
 
             {activeTab === 'security' && (
               <div className="settings-modal-pane">
-                <h2 className="settings-modal-heading">Keamanan</h2>
+                <h2 className="settings-modal-heading">Keamanan dan masuk</h2>
                 <p className="settings-modal-subheading">
-                  Kelola status sesi aktif dan sinkronisasi akun Anda
+                  Kelola kata sandi, status sesi aktif, dan sinkronisasi akun Anda
                 </p>
+
+                {securityFeedback && (
+                  <div className={`account-feedback ${securityFeedback.type}`}>
+                    {securityFeedback.message}
+                  </div>
+                )}
 
                 <div className="settings-modal-section-label">Autentikasi</div>
 
@@ -241,7 +524,9 @@ export default function SettingsModal({
                   <div className="settings-modal-detail-row">
                     <div className="settings-modal-row-left">
                       <div className="settings-modal-row-title">Status Sesi</div>
-                      <div className="settings-modal-row-desc">Status token autentikasi akun saat ini</div>
+                      <div className="settings-modal-row-desc">
+                        Status token autentikasi akun saat ini
+                      </div>
                     </div>
                     <div className="settings-modal-row-value status-active">
                       Aktif • Terautentikasi
@@ -256,6 +541,79 @@ export default function SettingsModal({
                       </div>
                     </div>
                     <div className="settings-modal-row-value">PostgreSQL Cloud</div>
+                  </div>
+
+                  <div className="settings-modal-detail-row settings-detail-row-stack">
+                    <div className="settings-detail-row-top">
+                      <div className="settings-modal-row-left">
+                        <div className="settings-modal-row-title">Ubah Kata Sandi</div>
+                        <div className="settings-modal-row-desc">
+                          Perbarui kata sandi akun ZAPIN Anda secara berkala
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="settings-action-btn"
+                        onClick={() => {
+                          setSecurityFeedback(null);
+                          setShowPasswordForm((prev) => !prev);
+                        }}
+                      >
+                        {showPasswordForm ? 'Tutup' : 'Ubah'}
+                      </button>
+                    </div>
+
+                    {showPasswordForm && (
+                      <form className="settings-password-form animate-fade-in" onSubmit={handlePasswordSubmit}>
+                        <input
+                          type="password"
+                          className="settings-password-input"
+                          placeholder="Kata sandi saat ini"
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          disabled={isUpdatingPassword}
+                        />
+                        <input
+                          type="password"
+                          className="settings-password-input"
+                          placeholder="Kata sandi baru (minimal 6 karakter)"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          disabled={isUpdatingPassword}
+                        />
+                        <input
+                          type="password"
+                          className="settings-password-input"
+                          placeholder="Konfirmasi kata sandi baru"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          disabled={isUpdatingPassword}
+                        />
+                        <div className="settings-password-actions">
+                          <button
+                            type="button"
+                            className="account-confirm-cancel-btn"
+                            onClick={() => {
+                              setShowPasswordForm(false);
+                              setCurrentPassword('');
+                              setNewPassword('');
+                              setConfirmPassword('');
+                              setSecurityFeedback(null);
+                            }}
+                            disabled={isUpdatingPassword}
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            className="settings-password-save-btn"
+                            disabled={isUpdatingPassword}
+                          >
+                            {isUpdatingPassword ? 'Menyimpan...' : 'Simpan Kata Sandi'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
 
                   <div className="settings-modal-detail-row">
@@ -278,6 +636,92 @@ export default function SettingsModal({
                     </button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {activeTab === 'usage' && (
+              <div className="settings-modal-pane">
+                <h2 className="settings-modal-heading">Penggunaan</h2>
+                <p className="settings-modal-subheading">
+                  Ringkasan aktivitas tanya jawab Anda dan kapasitas korpus RAG Tari Zapin
+                </p>
+
+                {usageError && (
+                  <div className="account-feedback error">{usageError}</div>
+                )}
+
+                {isLoadingUsage ? (
+                  <div className="settings-usage-loading">Memuat statistik penggunaan...</div>
+                ) : (
+                  <>
+                    <div className="settings-usage-grid">
+                      <div className="settings-usage-card">
+                        <div className="settings-usage-value">
+                          {usageStats ? usageStats.total_sessions : 0}
+                        </div>
+                        <div className="settings-usage-label">Sesi Percakapan</div>
+                      </div>
+                      <div className="settings-usage-card">
+                        <div className="settings-usage-value">
+                          {usageStats ? usageStats.total_questions : 0}
+                        </div>
+                        <div className="settings-usage-label">Pertanyaan Diajukan</div>
+                      </div>
+                      <div className="settings-usage-card">
+                        <div className="settings-usage-value">
+                          {usageStats ? usageStats.total_documents : 0}
+                        </div>
+                        <div className="settings-usage-label">Dokumen Korpus Zapin</div>
+                      </div>
+                      <div className="settings-usage-card">
+                        <div className="settings-usage-value">
+                          {usageStats ? usageStats.total_chunks : 0}
+                        </div>
+                        <div className="settings-usage-label">Potongan Vektor (Chunks)</div>
+                      </div>
+                    </div>
+
+                    <div className="settings-modal-section-label">Spesifikasi Mesin RAG</div>
+
+                    <div className="settings-modal-detail-list">
+                      <div className="settings-modal-detail-row">
+                        <div className="settings-modal-row-left">
+                          <div className="settings-modal-row-title">Model Embedding</div>
+                          <div className="settings-modal-row-desc">
+                            Encoder semantik Sentence-BERT untuk representasi vektor kalimat
+                          </div>
+                        </div>
+                        <div className="settings-modal-row-value">
+                          {usageStats?.embedding_model || 'paraphrase-multilingual-MiniLM-L12-v2'} ({usageStats?.embedding_dimension || 384}-dim)
+                        </div>
+                      </div>
+
+                      <div className="settings-modal-detail-row">
+                        <div className="settings-modal-row-left">
+                          <div className="settings-modal-row-title">Model Bahasa (LLM)</div>
+                          <div className="settings-modal-row-desc">
+                            Model generatif untuk menyintesis jawaban tervalidasi
+                          </div>
+                        </div>
+                        <div className="settings-modal-row-value">
+                          Google Gemini ({usageStats?.llm_model || 'gemini-3.6-flash'})
+                        </div>
+                      </div>
+
+                      <div className="settings-modal-detail-row">
+                        <div className="settings-modal-row-left">
+                          <div className="settings-modal-row-title">Parameter Retrieval</div>
+                          <div className="settings-modal-row-desc">
+                            Jumlah potongan konteks dan ambang batas kemiripan kosinus
+                          </div>
+                        </div>
+                        <div className="settings-modal-row-value">
+                          Top-{usageStats?.top_k || 4} Chunks • Cosine ≥ {(usageStats?.threshold ?? 0.3).toFixed(2).replace('.', ',')}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -331,10 +775,10 @@ export default function SettingsModal({
               <div className="settings-modal-pane">
                 <h2 className="settings-modal-heading">Tampilan</h2>
                 <p className="settings-modal-subheading">
-                  Atur tema visual aplikasi sesuai kenyamanan Anda
+                  Atur tema visual dan kenyamanan baca teks obrolan
                 </p>
 
-                <div className="settings-modal-section-label">Tema Antarmuka</div>
+                <div className="settings-modal-section-label">Tema &amp; Teks Antarmuka</div>
 
                 <div className="settings-modal-detail-list">
                   <div className="settings-modal-detail-row">
@@ -353,6 +797,27 @@ export default function SettingsModal({
                         <option value="light">Terang</option>
                         <option value="dark">Gelap</option>
                         <option value="system">Sistem</option>
+                      </select>
+                      <ChevronDown size={15} className="settings-clean-select-icon" />
+                    </div>
+                  </div>
+
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Ukuran Teks Obrolan</div>
+                      <div className="settings-modal-row-desc">
+                        Sesuaikan ukuran huruf pada gelembung pertanyaan dan jawaban
+                      </div>
+                    </div>
+                    <div className="settings-clean-select-wrap">
+                      <select
+                        className="settings-clean-select"
+                        value={userPrefs.fontSize || 'normal'}
+                        onChange={(e) => updatePref('fontSize', e.target.value)}
+                      >
+                        <option value="small">Kecil</option>
+                        <option value="normal">Normal</option>
+                        <option value="large">Besar</option>
                       </select>
                       <ChevronDown size={15} className="settings-clean-select-icon" />
                     </div>
@@ -393,6 +858,38 @@ export default function SettingsModal({
                   <div className="settings-modal-detail-row">
                     <div className="settings-modal-row-left">
                       <div className="settings-modal-row-title">
+                        Buka panel rujukan secara otomatis
+                      </div>
+                      <div className="settings-modal-row-desc">
+                        Menampilkan panel Bar Rujukan di sisi kanan saat jawaban memiliki sitasi
+                      </div>
+                    </div>
+                    <label className="clean-toggle-switch" aria-label="Buka panel rujukan secara otomatis">
+                      <input
+                        type="checkbox"
+                        checked={userPrefs.autoOpenSources}
+                        onChange={(e) => updatePref('autoOpenSources', e.target.checked)}
+                      />
+                      <span className="clean-toggle-slider" />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'keyboard' && (
+              <div className="settings-modal-pane">
+                <h2 className="settings-modal-heading">Keyboard</h2>
+                <p className="settings-modal-subheading">
+                  Atur perilaku tombol Enter dan daftar pintasan keyboard cepat di ZAPIN
+                </p>
+
+                <div className="settings-modal-section-label">Perilaku Input</div>
+
+                <div className="settings-modal-detail-list" style={{ marginBottom: '22px' }}>
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">
                         Kirim pesan dengan tombol Enter
                       </div>
                       <div className="settings-modal-row-desc">
@@ -408,24 +905,138 @@ export default function SettingsModal({
                       <span className="clean-toggle-slider" />
                     </label>
                   </div>
+                </div>
+
+                <div className="settings-modal-section-label">Pintasan Keyboard</div>
+
+                <div className="settings-modal-detail-list">
+                  {keyboardShortcuts.map((shortcut) => (
+                    <div key={shortcut.label} className="settings-modal-detail-row">
+                      <div className="settings-modal-row-left">
+                        <div className="settings-modal-row-title">{shortcut.label}</div>
+                      </div>
+                      <div className="settings-kbd-group">
+                        {shortcut.keys.map((k, idx) => (
+                          <React.Fragment key={`${shortcut.label}-${k}`}>
+                            {idx > 0 && <span className="settings-kbd-plus">+</span>}
+                            <kbd className="settings-kbd">{k}</kbd>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'privacy' && (
+              <div className="settings-modal-pane">
+                <h2 className="settings-modal-heading">Data &amp; Privasi</h2>
+                <p className="settings-modal-subheading">
+                  Kelola ekspor riwayat percakapan, penghapusan data, dan transparansi pemrosesan RAG
+                </p>
+
+                {privacyFeedback && (
+                  <div className={`account-feedback ${privacyFeedback.type}`}>
+                    {privacyFeedback.message}
+                  </div>
+                )}
+
+                <div className="settings-modal-section-label">Kendali Riwayat Percakapan</div>
+
+                <div className="settings-modal-detail-list" style={{ marginBottom: '22px' }}>
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Ekspor Riwayat Percakapan</div>
+                      <div className="settings-modal-row-desc">
+                        Unduh seluruh riwayat tanya jawab beserta sitasi dalam format JSON
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="settings-action-btn"
+                      onClick={handleExportSessions}
+                      disabled={isExporting}
+                    >
+                      <Download size={14} />
+                      <span>{isExporting ? 'Mengekspor...' : 'Ekspor JSON'}</span>
+                    </button>
+                  </div>
+
+                  <div className="settings-modal-detail-row settings-detail-row-stack">
+                    <div className="settings-detail-row-top">
+                      <div className="settings-modal-row-left">
+                        <div className="settings-modal-row-title">Hapus Semua Riwayat Percakapan</div>
+                        <div className="settings-modal-row-desc">
+                          Hapus seluruh sesi obrolan Anda tanpa menghapus akun pengguna
+                        </div>
+                      </div>
+                      {!confirmClearHistory && (
+                        <button
+                          type="button"
+                          className="account-delete-pill-btn"
+                          onClick={() => {
+                            setPrivacyFeedback(null);
+                            setConfirmClearHistory(true);
+                          }}
+                        >
+                          Hapus Semua
+                        </button>
+                      )}
+                    </div>
+
+                    {confirmClearHistory && (
+                      <div className="account-delete-confirm animate-fade-in">
+                        <p className="account-delete-confirm-text">
+                          Seluruh riwayat percakapan Anda akan dihapus permanen dari PostgreSQL,
+                          sementara akun Anda tetap aktif. Lanjutkan?
+                        </p>
+                        <div className="account-delete-confirm-actions">
+                          <button
+                            type="button"
+                            className="account-confirm-cancel-btn"
+                            onClick={() => setConfirmClearHistory(false)}
+                            disabled={isClearingHistory}
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            className="account-confirm-delete-btn"
+                            onClick={handleClearAllHistory}
+                            disabled={isClearingHistory}
+                          >
+                            {isClearingHistory ? 'Menghapus...' : 'Ya, Hapus Semua'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="settings-modal-section-label">Transparansi &amp; Privasi Data</div>
+
+                <div className="settings-modal-detail-list">
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Penyimpanan Data</div>
+                      <div className="settings-modal-row-desc">
+                        Lokasi penyimpanan akun dan riwayat sesi percakapan Anda
+                      </div>
+                    </div>
+                    <div className="settings-modal-row-value">PostgreSQL Neon</div>
+                  </div>
 
                   <div className="settings-modal-detail-row">
                     <div className="settings-modal-row-left">
-                      <div className="settings-modal-row-title">
-                        Buka panel rujukan secara otomatis
-                      </div>
+                      <div className="settings-modal-row-title">Penggunaan Data AI</div>
                       <div className="settings-modal-row-desc">
-                        Menampilkan panel Bar Rujukan di sisi kanan saat jawaban memiliki sitasi
+                        Kebijakan pemrosesan pertanyaan pada sistem ZAPIN
                       </div>
                     </div>
-                    <label className="clean-toggle-switch" aria-label="Buka panel rujukan secara otomatis">
-                      <input
-                        type="checkbox"
-                        checked={userPrefs.autoOpenSources}
-                        onChange={(e) => updatePref('autoOpenSources', e.target.checked)}
-                      />
-                      <span className="clean-toggle-slider" />
-                    </label>
+                    <div className="settings-modal-row-value">
+                      RAG Tervalidasi — tidak melatih ulang LLM
+                    </div>
                   </div>
                 </div>
               </div>

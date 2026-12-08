@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   SquarePen,
+  Search,
   MoreHorizontal,
   Pin,
   PanelLeftClose,
@@ -17,6 +18,7 @@ import HelpSubmenu from './HelpSubmenu';
 import HelpInfoModal from './HelpInfoModal';
 import ChatItemMenu from './ChatItemMenu';
 import DeleteChatModal from './DeleteChatModal';
+import SearchChatModal from './SearchChatModal';
 
 const readStorageMap = (storageKey) => {
   try {
@@ -78,6 +80,7 @@ export default function ChatHistorySidebar({
   const [pinnedByUser, setPinnedByUser] = useState(() => readStorageMap('zapin_pinned_sessions'));
   const [archivedByUser, setArchivedByUser] = useState(() => readStorageMap('zapin_archived_sessions'));
   const [pendingDeleteSession, setPendingDeleteSession] = useState(null);
+  const [searchChatOpen, setSearchChatOpen] = useState(false);
   const [actionToast, setActionToast] = useState('');
   const popoverRef = useRef(null);
   const profileButtonRef = useRef(null);
@@ -195,12 +198,12 @@ export default function ChatHistorySidebar({
 
   const archivedSessions = sessions.filter((s) => archivedIds.includes(s.id));
 
-  // Shortcut Ctrl+K untuk Obrolan Baru & Ctrl+/ untuk Pintasan Keyboard
+  // Shortcut Ctrl+K untuk Cari Obrolan & Ctrl+/ untuk Pintasan Keyboard
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        onNewChat();
+        setSearchChatOpen((prev) => !prev);
       } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
         e.preventDefault();
         setShowProfileMenu(false);
@@ -210,7 +213,7 @@ export default function ChatHistorySidebar({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onNewChat]);
+  }, []);
 
   // Click outside listener untuk menutup popover menu akun
   useEffect(() => {
@@ -285,10 +288,20 @@ export default function ChatHistorySidebar({
         <button
           className={`sidebar-nav-item ${activeTab === 'chat' ? 'active' : ''}`}
           onClick={onNewChat}
-          title="Mulai obrolan baru (Ctrl+K)"
+          title="Mulai obrolan baru (Ctrl+Shift+O)"
         >
           <SquarePen size={16} />
           <span>Obrolan baru</span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-nav-item"
+          onClick={() => setSearchChatOpen(true)}
+          title="Cari obrolan (Ctrl+K)"
+        >
+          <Search size={16} />
+          <span>Cari obrolan</span>
         </button>
 
         <button
@@ -733,6 +746,21 @@ export default function ChatHistorySidebar({
       <HelpInfoModal
         section={helpModalSection}
         onClose={() => setHelpModalSection(null)}
+      />
+
+      {/* Modal Pencarian Obrolan (Ctrl+K) */}
+      <SearchChatModal
+        isOpen={searchChatOpen}
+        onClose={() => setSearchChatOpen(false)}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        pinnedIds={pinnedIds}
+        archivedIds={archivedIds}
+        onSelectSession={(id) => {
+          setActiveTab('chat');
+          onSelectSession(id);
+        }}
+        onNewChat={onNewChat}
       />
     </aside>
   );

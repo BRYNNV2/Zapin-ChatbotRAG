@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models import Conversation, ChatMessage, User
-from app.api.routes_auth import get_current_user_optional
+from app.api.routes_auth import get_current_user_optional, get_current_user
 
 router = APIRouter(prefix="/chat/sessions", tags=["Chat Sessions"])
 
@@ -85,6 +85,52 @@ def create_session(
         "status": "success",
         "message": "Sesi percakapan berhasil dibuat.",
         "session": new_session.to_dict()
+    }
+
+@router.get("/export")
+def export_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Mengekspor seluruh riwayat percakapan beserta pesan dan sitasi milik pengguna aktif."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    sessions = db.query(Conversation)\
+        .filter(Conversation.user_id == current_user.id)\
+        .order_by(Conversation.updated_at.desc())\
+        .all()
+
+    return {
+        "status": "success",
+        "exported_at": datetime.utcnow().isoformat(),
+        "user": current_user.to_dict(),
+        "total_sessions": len(sessions),
+        "sessions": [s.to_dict(include_messages=True) for s in sessions]
+    }
+
+@router.delete("/all")
+def delete_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Menghapus seluruh riwayat percakapan milik pengguna aktif dari PostgreSQL."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    sessions = db.query(Conversation)\
+        .filter(Conversation.user_id == current_user.id)\
+        .all()
+
+    deleted_count = len(sessions)
+    for session in sessions:
+        db.delete(session)
+    db.commit()
+
+    return {
+        "status": "success",
+        "deleted_sessions": deleted_count,
+        "message": "Seluruh riwayat percakapan berhasil dihapus."
     }
 
 @router.get("/{session_id}")

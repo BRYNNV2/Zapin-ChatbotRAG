@@ -61,6 +61,7 @@ export default function App() {
   const [userPrefs, setUserPrefs] = useState(() => {
     const defaults = {
       theme: 'light',
+      fontSize: 'normal',
       language: 'auto',
       showCitations: true,
       enterToSend: true,
@@ -99,6 +100,10 @@ export default function App() {
       return () => mq.removeEventListener('change', handler);
     }
   }, [userPrefs.theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-font-size', userPrefs.fontSize || 'normal');
+  }, [userPrefs.fontSize]);
 
   // Drawer state (Bar Rujukan Sitasi)
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -196,6 +201,29 @@ export default function App() {
     setActiveSources([]);
     setDrawerOpen(false);
     setSettingsModalOpen(false);
+  };
+
+  const handleClearAllSessions = () => {
+    setSessions([]);
+    setActiveSessionId(null);
+    setMessages([]);
+    setActiveSources([]);
+    setDrawerOpen(false);
+
+    const userKey = currentUser?.id;
+    if (userKey) {
+      ['zapin_pinned_sessions', 'zapin_archived_sessions'].forEach((storageKey) => {
+        try {
+          const raw = localStorage.getItem(storageKey);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && userKey in parsed) {
+            delete parsed[userKey];
+            localStorage.setItem(storageKey, JSON.stringify(parsed));
+          }
+        } catch {}
+      });
+    }
   };
 
   // Handler Percakapan Baru
@@ -563,6 +591,46 @@ export default function App() {
     setActiveTab(tab);
   };
 
+  useEffect(() => {
+    const handleGlobalShortcuts = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+
+      const key = (e.key || '').toLowerCase();
+      const target = e.target;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (e.shiftKey && key === 'o') {
+        e.preventDefault();
+        handleNewChat();
+        return;
+      }
+
+      if (!e.shiftKey && key === ',') {
+        e.preventDefault();
+        openSettings('account');
+        return;
+      }
+
+      if (!e.shiftKey && key === 'b' && !isEditable) {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+        return;
+      }
+
+      if (e.shiftKey && key === 'r' && activeSources.length > 0) {
+        e.preventDefault();
+        setDrawerOpen((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalShortcuts);
+    return () => window.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [authToken, currentUser, activeTab, activeSources.length]);
+
   return (
     <div className="app-layout">
       {/* Left Sidebar (Tetap tampil termasuk saat membuka Pengaturan) */}
@@ -711,6 +779,7 @@ export default function App() {
         onUserUpdated={handleUserUpdated}
         onAccountDeleted={handleAccountDeleted}
         onLogout={handleLogout}
+        onClearAllSessions={handleClearAllSessions}
         userPrefs={userPrefs}
         setUserPrefs={setUserPrefs}
       />

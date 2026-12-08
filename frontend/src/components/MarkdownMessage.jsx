@@ -11,8 +11,9 @@ import React from 'react';
 function renderInlineContent(text, sources, onOpenSources, showCitations = true) {
   if (!text) return null;
 
+  const processedText = showCitations ? text : text.replace(/\s*\[\d+\]/g, '');
   const tokenRegex = /(\[\d+\]|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|`[^`]+?`)/g;
-  const parts = text.split(tokenRegex);
+  const parts = processedText.split(tokenRegex);
 
   return parts.filter(p => p !== '').map((part, idx) => {
     // 1. Interactive Citation [1]
@@ -81,7 +82,7 @@ function renderInlineContent(text, sources, onOpenSources, showCitations = true)
  * - Unordered lists <ul><li>...</li></ul>
  * - Ordered lists <ol><li>...</li></ol>
  */
-export default function MarkdownMessage({ text, sources, onOpenSources, showCitations = true }) {
+function MarkdownMessage({ text, sources, onOpenSources, showCitations = true }) {
   if (!text) return null;
 
   const lines = text.split(/\r?\n/);
@@ -206,3 +207,5 @@ export default function MarkdownMessage({ text, sources, onOpenSources, showCita
     </div>
   );
 }
+
+export default React.memo(MarkdownMessage);

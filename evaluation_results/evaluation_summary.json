@@ -4,12 +4,12 @@
   "sbert_metrics": {
     "hit_rate": 1.0,
     "mrr": 1.0,
-    "avg_latency_sec": 0.0699
+    "avg_latency_sec": 0.0838
   },
   "bm25_metrics": {
     "hit_rate": 1.0,
     "mrr": 1.0,
-    "avg_latency_sec": 0.0013
+    "avg_latency_sec": 0.0022
   },
   "detailed_query_results": [
     {
@@ -17,50 +17,50 @@
       "query": "Apa fungsi dan makna dari gerak Tahto dalam tari Zapin?",
       "sbert_rank": 1,
       "sbert_hit": true,
-      "sbert_time_sec": 0.06,
+      "sbert_time_sec": 0.1287,
       "bm25_rank": 1,
       "bm25_hit": true,
-      "bm25_time_sec": 0.0012
+      "bm25_time_sec": 0.0024
     },
     {
       "query_id": "Q2",
       "query": "Sebutkan alat musik utama yang digunakan untuk mengiringi tari Zapin Melayu!",
       "sbert_rank": 1,
       "sbert_hit": true,
-      "sbert_time_sec": 0.0716,
+      "sbert_time_sec": 0.0836,
       "bm25_rank": 1,
       "bm25_hit": true,
-      "bm25_time_sec": 0.0013
+      "bm25_time_sec": 0.0028
     },
     {
       "query_id": "Q3",
       "query": "Bagaimana sejarah asal usul tari Zapin dan pengaruh budaya Hadramaut?",
       "sbert_rank": 1,
       "sbert_hit": true,
-      "sbert_time_sec": 0.0895,
+      "sbert_time_sec": 0.0763,
       "bm25_rank": 1,
       "bm25_hit": true,
-      "bm25_time_sec": 0.0013
+      "bm25_time_sec": 0.002
     },
     {
       "query_id": "Q4",
       "query": "Apa perbedaan karakter gerak Zapin antara penari pria dan penari wanita?",
       "sbert_rank": 1,
       "sbert_hit": true,
-      "sbert_time_sec": 0.0664,
+      "sbert_time_sec": 0.0777,
       "bm25_rank": 1,
       "bm25_hit": true,
-      "bm25_time_sec": 0.0015
+      "bm25_time_sec": 0.002
     },
     {
       "query_id": "Q5",
       "query": "Apa yang dimaksud dengan gerak Pecah dan gerak Sembah dalam Zapin?",
       "sbert_rank": 1,
       "sbert_hit": true,
-      "sbert_time_sec": 0.0617,
+      "sbert_time_sec": 0.0525,
       "bm25_rank": 1,
       "bm25_hit": true,
-      "bm25_time_sec": 0.0011
+      "bm25_time_sec": 0.0018
     }
   ]
 }

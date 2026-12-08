@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 import urllib.request
 from typing import Optional
@@ -9,8 +10,9 @@ from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from app.core.config import settings
 from app.db.session import get_db
-from app.db.models import User
+from app.db.models import User, Conversation, ChatMessage
 from app.core.security import hash_password, verify_password, generate_session_token
+from app.services.vector_store import vector_store
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -30,6 +32,16 @@ class LoginRequest(BaseModel):
 class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = None
     access_token: Optional[str] = None
+
+class UpdateProfileRequest(BaseModel):
+    full_name: Optional[str] = None
+    username: Optional[str] = None
+    email: Optional[EmailStr] = None
+    role: Optional[str] = None
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
 
 class AuthResponse(BaseModel):
     status: str
@@ -273,6 +285,148 @@ def get_me(current_user: User = Depends(get_current_user)):
     return {
         "status": "success",
         "user": current_user.to_dict()
+    }
+
+@router.put("/me")
+def update_me(
+    req: UpdateProfileRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Memperbarui detail profil akun pengguna yang sedang aktif."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    if req.full_name is not None:
+        clean_name = req.full_name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Nama tidak boleh kosong.")
+        if len(clean_name) > 100:
+            raise HTTPException(status_code=400, detail="Nama maksimal 100 karakter.")
+        current_user.full_name = clean_name
+
+    if req.username is not None:
+        clean_username = req.username.strip().lstrip("@").lower()
+        if len(clean_username) < 3 or len(clean_username) > 50:
+            raise HTTPException(status_code=400, detail="Nama pengguna harus 3–50 karakter.")
+        if not re.match(r"^[a-z0-9_.-]+$", clean_username):
+            raise HTTPException(
+                status_code=400,
+                detail="Nama pengguna hanya boleh berisi huruf, angka, titik, strip, atau garis bawah."
+            )
+        duplicate_username = db.query(User).filter(
+            User.username == clean_username,
+            User.id != current_user.id
+        ).first()
+        if duplicate_username:
+            raise HTTPException(status_code=400, detail="Nama pengguna sudah digunakan akun lain.")
+        current_user.username = clean_username
+
+    if req.email is not None:
+        clean_email = req.email.strip().lower()
+        duplicate_email = db.query(User).filter(
+            User.email == clean_email,
+            User.id != current_user.id
+        ).first()
+        if duplicate_email:
+            raise HTTPException(status_code=400, detail="Email sudah digunakan akun lain.")
+        current_user.email = clean_email
+
+    if req.role is not None:
+        clean_role = req.role.strip()
+        if not clean_role:
+            raise HTTPException(status_code=400, detail="Peran tidak boleh kosong.")
+        if len(clean_role) > 60:
+            raise HTTPException(status_code=400, detail="Peran maksimal 60 karakter.")
+        current_user.role = clean_role
+
+    db.commit()
+    db.refresh(current_user)
+    return {
+        "status": "success",
+        "message": "Detail akun berhasil diperbarui.",
+        "user": current_user.to_dict()
+    }
+
+@router.delete("/me")
+def delete_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Menghapus akun pengguna beserta seluruh riwayat percakapannya secara permanen."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    db.delete(current_user)
+    db.commit()
+    return {
+        "status": "success",
+        "message": "Akun berhasil dihapus secara permanen."
+    }
+
+@router.put("/password")
+def change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Memperbarui kata sandi pengguna setelah memverifikasi kata sandi saat ini."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    if not verify_password(req.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Kata sandi saat ini tidak sesuai.")
+
+    if len(req.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Kata sandi baru minimal 6 karakter.")
+
+    current_user.password_hash = hash_password(req.new_password)
+    db.commit()
+    return {
+        "status": "success",
+        "message": "Kata sandi berhasil diperbarui."
+    }
+
+@router.get("/usage")
+def get_usage_stats(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Mengambil statistik penggunaan percakapan pengguna dan status korpus RAG."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    total_sessions = db.query(Conversation).filter(
+        Conversation.user_id == current_user.id
+    ).count()
+
+    user_messages_query = db.query(ChatMessage).join(
+        Conversation, ChatMessage.conversation_id == Conversation.id
+    ).filter(Conversation.user_id == current_user.id)
+
+    total_messages = user_messages_query.count()
+    total_questions = user_messages_query.filter(ChatMessage.sender == "user").count()
+    total_answers = user_messages_query.filter(ChatMessage.sender == "assistant").count()
+
+    indexed_files = vector_store.get_indexed_files()
+    total_documents = len(indexed_files)
+    total_chunks = len(vector_store.documents)
+
+    return {
+        "status": "success",
+        "usage": {
+            "total_sessions": total_sessions,
+            "total_messages": total_messages,
+            "total_questions": total_questions,
+            "total_answers": total_answers,
+            "total_documents": total_documents,
+            "total_chunks": total_chunks,
+            "embedding_model": settings.SBERT_MODEL_NAME,
+            "embedding_dimension": settings.EMBEDDING_DIMENSION,
+            "llm_model": settings.GEMINI_MODEL,
+            "top_k": settings.DEFAULT_TOP_K,
+            "threshold": 0.30
+        }
     }
 
 @router.post("/logout")
