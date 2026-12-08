@@ -271,7 +271,12 @@ export default function ChatHistorySidebar({
           onClick={() => setActiveTab('chat')}
           title="Beranda ZAPIN"
         >
-          ZAPIN
+          <img
+            src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
+            alt="Logo ZAPIN"
+            className="brand-logo-img"
+          />
+          <span>ZAPIN</span>
         </span>
 
         <button

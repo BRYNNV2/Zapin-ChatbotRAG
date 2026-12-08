@@ -409,7 +409,7 @@ export default function SettingsModal({
 
           <div className="settings-modal-nav-scroll">
             {showProfileRow && (
-              <div className="settings-modal-group">
+              <div className="settings-modal-group settings-modal-profile-group">
                 <div className="settings-modal-group-label">Profil</div>
                 <button
                   type="button"

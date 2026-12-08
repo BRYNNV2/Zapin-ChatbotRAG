@@ -266,6 +266,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
         <div className="auth-kimi-form-panel">
           {/* Header Judul ZAPIN */}
           <div className="auth-kimi-brand-header">
+            <img
+              src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
+              alt="Logo ZAPIN"
+              className="auth-brand-logo-img"
+            />
             <h1 className="auth-kimi-title">ZAPIN</h1>
           </div>
 

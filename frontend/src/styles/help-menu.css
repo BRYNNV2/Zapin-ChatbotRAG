@@ -492,8 +492,11 @@
 
 @media (max-width: 720px) {
   .help-modal-card {
-    width: 94vw;
-    height: 86vh;
+    width: 96vw;
+    height: 88vh;
+    height: 88dvh;
+    max-height: 88dvh;
+    border-radius: 16px;
   }
 
   .help-modal-header {
@@ -506,6 +509,14 @@
 
   .help-modal-footer {
     padding: 12px 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .help-shortcut-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
   }
 }
 

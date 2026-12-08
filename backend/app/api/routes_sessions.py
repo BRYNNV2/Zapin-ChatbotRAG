@@ -4,10 +4,14 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, joinedload
 from app.db.session import get_db
 from app.db.models import Conversation, ChatMessage, User
-from app.api.routes_auth import get_current_user_optional, get_current_user
+from app.api.routes_auth import (
+    get_current_user_optional,
+    get_current_user_id_optional,
+    get_current_user,
+)
 
 router = APIRouter(prefix="/chat/sessions", tags=["Chat Sessions"])
 
@@ -19,7 +23,7 @@ class UpdateSessionRequest(BaseModel):
 
 @router.get("")
 def list_sessions(
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user_id: Optional[str] = Depends(get_current_user_id_optional),
     db: Session = Depends(get_db)
 ):
     """Mengambil daftar riwayat percakapan milik pengguna aktif dari PostgreSQL."""
@@ -27,7 +31,7 @@ def list_sessions(
         return {"status": "success", "sessions": []}
 
     # Jika mode tamu (belum login), kembalikan daftar kosong
-    if not current_user:
+    if not current_user_id:
         return {
             "status": "success",
             "total": 0,
@@ -37,7 +41,7 @@ def list_sessions(
     rows = (
         db.query(Conversation, func.count(ChatMessage.id).label("message_count"))
         .outerjoin(ChatMessage, ChatMessage.conversation_id == Conversation.id)
-        .filter(Conversation.user_id == current_user.id)
+        .filter(Conversation.user_id == current_user_id)
         .group_by(Conversation.id)
         .order_by(Conversation.updated_at.desc())
         .limit(50)
@@ -147,22 +151,22 @@ def delete_all_sessions(
 @router.get("/{session_id}")
 def get_session_detail(
     session_id: str,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user_id: Optional[str] = Depends(get_current_user_id_optional),
     db: Session = Depends(get_db)
 ):
-    """Mengambil riwayat lengkap pesan dan sitasi naskah dari sesi percakapan."""
+    """Mengambil riwayat lengkap pesan dan sitasi naskah dari sesi percakapan dalam 1 query JOIN."""
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
     session = db.query(Conversation)\
-        .options(selectinload(Conversation.messages))\
+        .options(joinedload(Conversation.messages))\
         .filter(Conversation.id == session_id)\
         .first()
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
     # Cek hak akses jika sesi berpemilik
-    if session.user_id and current_user and session.user_id != current_user.id:
+    if session.user_id and current_user_id and session.user_id != current_user_id:
         raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
 
     return {

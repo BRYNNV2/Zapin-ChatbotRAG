@@ -17,6 +17,8 @@ export default function ChatContainer({
   messages,
   onSendMessage,
   isLoading,
+  isLoadingSession = false,
+  activeSessionId = null,
   onOpenSources,
   currentUser,
   onOpenAuthModal,
@@ -26,11 +28,20 @@ export default function ChatContainer({
   const [showCapabilities, setShowCapabilities] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState(null);
   const messagesEndRef = useRef(null);
+  const scrollAreaRef = useRef(null);
   const textareaRef = useRef(null);
+  const prevSessionIdRef = useRef(activeSessionId);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isLoading]);
+    const isSessionSwitch = prevSessionIdRef.current !== activeSessionId;
+    prevSessionIdRef.current = activeSessionId;
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: isSessionSwitch ? 'auto' : 'smooth'
+    });
+  }, [messages, isLoading, activeSessionId]);
 
   const handleSubmit = (e) => {
     if (e) e.preventDefault();
@@ -85,7 +96,7 @@ export default function ChatContainer({
     }
   ];
 
-  const isHomeView = messages.length === 0;
+  const isHomeView = !isLoadingSession && messages.length === 0;
   const userName = currentUser ? (currentUser.full_name || currentUser.username) : '';
 
   return (
@@ -172,7 +183,7 @@ export default function ChatContainer({
       ) : (
         /* ACTIVE CHAT STATE */
         <>
-          <div className="chat-scroll-area">
+          <div className="chat-scroll-area" ref={scrollAreaRef}>
             <div className="chat-messages-inner">
               {messages.map((msg, idx) => (
                 <div
@@ -185,7 +196,13 @@ export default function ChatContainer({
                     </div>
                   ) : (
                     <div className="kimi-assistant-wrap">
-                      <div className="kimi-assistant-avatar">Z</div>
+                      <div className="kimi-assistant-avatar">
+                        <img
+                          src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
+                          alt="ZAPIN"
+                          className="assistant-avatar-img"
+                        />
+                      </div>
 
                       <div className="kimi-assistant-content">
                         <MarkdownMessage
@@ -236,10 +253,33 @@ export default function ChatContainer({
                 </div>
               ))}
 
+              {isLoadingSession && messages.length === 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px',
+                    padding: '48px 16px',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.88rem'
+                  }}
+                >
+                  <Sparkles size={16} color="#b45309" className="animate-spin-slow" />
+                  <span>Memuat percakapan...</span>
+                </div>
+              )}
+
               {isLoading && (
                 <div className="kimi-message-row assistant">
                   <div className="kimi-assistant-wrap">
-                    <div className="kimi-assistant-avatar">Z</div>
+                    <div className="kimi-assistant-avatar">
+                      <img
+                        src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
+                        alt="ZAPIN"
+                        className="assistant-avatar-img"
+                      />
+                    </div>
                     <div className="kimi-assistant-content" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-secondary)' }}>
                       <Sparkles size={15} color="#b45309" className="animate-spin-slow" />
                       <span style={{ fontSize: '0.88rem' }}>Mencocokkan dense embeddings Sentence-BERT &amp; rujukan pakar...</span>

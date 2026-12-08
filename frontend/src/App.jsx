@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { PanelLeftOpen, BookOpen } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { PanelLeftOpen, BookOpen, SquarePen } from 'lucide-react';
 import ChatHistorySidebar from './components/ChatHistorySidebar';
 import ChatContainer from './components/ChatContainer';
 import SourceReferenceDrawer from './components/SourceReferenceDrawer';
@@ -48,7 +48,27 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('chat');
   const [previousTab, setPreviousTab] = useState('chat');
   const [settingsSubTab, setSettingsSubTab] = useState('account');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  const closeSidebarOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+      setSidebarCollapsed(true);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const handleViewportChange = (e) => {
+      if (e.matches) {
+        setSidebarCollapsed(true);
+      }
+    };
+    mq.addEventListener('change', handleViewportChange);
+    return () => mq.removeEventListener('change', handleViewportChange);
+  }, []);
 
   // Autentikasi Pengguna
   const [currentUser, setCurrentUser] = useState(() => {
@@ -75,6 +95,7 @@ export default function App() {
 
   const openSettings = (subTab = 'account') => {
     setSettingsSubTab(subTab);
+    closeSidebarOnMobile();
     if (currentUser) {
       setSettingsModalOpen(true);
     } else {
@@ -100,6 +121,9 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  const sessionMessagesCacheRef = useRef({});
+  const selectRequestSeqRef = useRef(0);
 
   // Parameter RAG default (berjalan di belakang layar)
   const [ragParams] = useState({ top_k: 4, threshold: 0.30 });
@@ -227,6 +251,9 @@ export default function App() {
       console.warn('Logout error:', err.message);
     }
     clearSessionsCache(currentUser?.id);
+    sessionMessagesCacheRef.current = {};
+    selectRequestSeqRef.current += 1;
+    setIsLoadingSession(false);
     setCurrentUser(null);
     setAuthToken('');
     localStorage.removeItem('zapin_user');
@@ -248,6 +275,9 @@ export default function App() {
 
   const handleAccountDeleted = () => {
     clearSessionsCache(currentUser?.id);
+    sessionMessagesCacheRef.current = {};
+    selectRequestSeqRef.current += 1;
+    setIsLoadingSession(false);
     setCurrentUser(null);
     setAuthToken('');
     try {
@@ -264,6 +294,9 @@ export default function App() {
 
   const handleClearAllSessions = () => {
     clearSessionsCache(currentUser?.id);
+    sessionMessagesCacheRef.current = {};
+    selectRequestSeqRef.current += 1;
+    setIsLoadingSession(false);
     setSessions([]);
     setActiveSessionId(null);
     setMessages([]);
@@ -288,10 +321,13 @@ export default function App() {
 
   // Handler Percakapan Baru
   const handleNewChat = async () => {
+    selectRequestSeqRef.current += 1;
+    setIsLoadingSession(false);
     setActiveTab('chat');
     setMessages([]);
     setActiveSources([]);
     setDrawerOpen(false);
+    closeSidebarOnMobile();
 
     // Mode tamu: langsung mulai percakapan baru di memori tanpa simpan ke database
     if (!authToken) {
@@ -325,16 +361,16 @@ export default function App() {
     setActiveSessionId(Date.now().toString());
   };
 
-  // Handler Pilih Sesi (Memori Sementara untuk Tamu / PostgreSQL untuk Akun)
+  // Handler Pilih Sesi (Cache Memori Instan + Sinkronisasi Cloud PostgreSQL)
   const handleSelectSession = async (id, token = authToken, sessionList = sessions) => {
+    const reqSeq = ++selectRequestSeqRef.current;
     setActiveSessionId(id);
     setActiveTab('chat');
+    closeSidebarOnMobile();
 
-    if (!token || String(id).startsWith('guest-')) {
-      const selected = sessionList.find((s) => s.id === id);
-      const localMessages = selected?.messages || [];
-      setMessages(localMessages);
-      const lastWithSources = [...localMessages].reverse().find(
+    const applyMessagesAndSources = (msgList) => {
+      setMessages(msgList);
+      const lastWithSources = [...msgList].reverse().find(
         (m) => m.sources && m.sources.length > 0
       );
       if (lastWithSources) {
@@ -343,16 +379,38 @@ export default function App() {
         setActiveSources([]);
         setDrawerOpen(false);
       }
+    };
+
+    if (!token || String(id).startsWith('guest-')) {
+      setIsLoadingSession(false);
+      const selected = sessionList.find((s) => s.id === id);
+      const localMessages = selected?.messages || sessionMessagesCacheRef.current[id] || [];
+      applyMessagesAndSources(localMessages);
       return;
+    }
+
+    const cached = sessionMessagesCacheRef.current[id];
+    if (Array.isArray(cached)) {
+      setIsLoadingSession(false);
+      applyMessagesAndSources(cached);
+    } else {
+      setMessages([]);
+      setActiveSources([]);
+      setDrawerOpen(false);
+      setIsLoadingSession(true);
     }
 
     try {
       const headers = { 'Authorization': `Bearer ${token}` };
       const res = await fetch(`http://localhost:8000/api/chat/sessions/${id}`, { headers });
+      if (selectRequestSeqRef.current !== reqSeq) return;
+
       if (res.ok) {
         const data = await res.json();
+        if (selectRequestSeqRef.current !== reqSeq) return;
+
         if (data.session && data.session.messages) {
-          const parsedMessages = data.session.messages.map(m => {
+          const parsedMessages = data.session.messages.map((m) => {
             let safeSources = m.sources;
             if (typeof safeSources === 'string') {
               try { safeSources = JSON.parse(safeSources); } catch { safeSources = []; }
@@ -360,31 +418,30 @@ export default function App() {
             if (!Array.isArray(safeSources)) safeSources = [];
             return { ...m, sources: safeSources };
           });
-          setMessages(parsedMessages);
-          const lastWithSources = [...parsedMessages].reverse().find(
-            (m) => m.sources && m.sources.length > 0
-          );
-          if (lastWithSources) {
-            setActiveSources(lastWithSources.sources);
-          } else {
-            setActiveSources([]);
-            setDrawerOpen(false);
-          }
+          sessionMessagesCacheRef.current[id] = parsedMessages;
+          applyMessagesAndSources(parsedMessages);
           return;
         }
       }
     } catch (err) {
       console.warn('Gagal memuat pesan dari cloud:', err.message);
+    } finally {
+      if (selectRequestSeqRef.current === reqSeq) {
+        setIsLoadingSession(false);
+      }
     }
 
-    const selected = sessionList.find((s) => s.id === id);
-    if (selected) {
-      setMessages(selected.messages || []);
+    if (!Array.isArray(cached) && selectRequestSeqRef.current === reqSeq) {
+      const selected = sessionList.find((s) => s.id === id);
+      if (selected && Array.isArray(selected.messages)) {
+        applyMessagesAndSources(selected.messages);
+      }
     }
   };
 
   // Handler Hapus Sesi (Memori Sementara untuk Tamu / PostgreSQL untuk Akun)
   const handleDeleteSession = async (id) => {
+    delete sessionMessagesCacheRef.current[id];
     if (authToken && !String(id).startsWith('guest-')) {
       try {
         await fetch(`http://localhost:8000/api/chat/sessions/${id}`, {
@@ -568,6 +625,9 @@ export default function App() {
 
       const finalMessages = [...updatedMessages, assistantMsg];
       setMessages(finalMessages);
+      if (currentSessionId) {
+        sessionMessagesCacheRef.current[currentSessionId] = finalMessages;
+      }
 
       if (data.sources && data.sources.length > 0) {
         setActiveSources(data.sources);
@@ -692,7 +752,15 @@ export default function App() {
   }, [authToken, currentUser, activeTab, activeSources.length]);
 
   return (
-    <div className="app-layout">
+    <div className={`app-layout ${settingsModalOpen && Boolean(currentUser) ? 'settings-open' : ''}`}>
+      {!sidebarCollapsed && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setSidebarCollapsed(true)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Left Sidebar (Tetap tampil termasuk saat membuka Pengaturan) */}
       <ChatHistorySidebar
         isCollapsed={sidebarCollapsed}
@@ -733,13 +801,31 @@ export default function App() {
                 {sidebarCollapsed && (
                   <>
                     <button
+                      type="button"
                       className="sidebar-uncollapse-btn"
                       onClick={() => setSidebarCollapsed(false)}
                       title="Buka bilah samping"
+                      aria-label="Buka menu sidebar"
                     >
                       <PanelLeftOpen size={18} />
                     </button>
-                    <span className="top-brand-name">ZAPIN</span>
+                    <span className="top-brand-name">
+                      <img
+                        src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
+                        alt="Logo ZAPIN"
+                        className="brand-logo-img brand-logo-img-sm"
+                      />
+                      <span>ZAPIN</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="mobile-new-chat-btn"
+                      onClick={handleNewChat}
+                      title="Obrolan baru"
+                      aria-label="Obrolan baru"
+                    >
+                      <SquarePen size={17} />
+                    </button>
                   </>
                 )}
               </div>
@@ -756,7 +842,7 @@ export default function App() {
                   </button>
                 )}
 
-                {!currentUser ? (
+                {!currentUser && (
                   <div className="clean-header-auth-group">
                     <button
                       type="button"
@@ -775,29 +861,6 @@ export default function App() {
                       Daftar gratis
                     </button>
                   </div>
-                ) : (
-                  <div
-                    className="header-user-badge"
-                    onClick={() => openSettings('account')}
-                    title="Buka Pengaturan Akun"
-                  >
-                    <div className="header-avatar-mini">
-                      {currentUser.avatar_url ? (
-                        <img
-                          src={currentUser.avatar_url}
-                          alt={currentUser.full_name || currentUser.username || 'Profil'}
-                          className="user-avatar-img"
-                        />
-                      ) : currentUser.full_name ? (
-                        currentUser.full_name[0].toUpperCase()
-                      ) : currentUser.username ? (
-                        currentUser.username[0].toUpperCase()
-                      ) : (
-                        'U'
-                      )}
-                    </div>
-                    <span className="header-user-name">{currentUser.full_name || currentUser.username}</span>
-                  </div>
                 )}
               </div>
             </div>
@@ -809,6 +872,8 @@ export default function App() {
                   messages={messages}
                   onSendMessage={handleSendMessage}
                   isLoading={isLoading}
+                  isLoadingSession={isLoadingSession}
+                  activeSessionId={activeSessionId}
                   onOpenSources={handleOpenSources}
                   currentUser={currentUser}
                   onOpenAuthModal={openAuthModal}
@@ -817,6 +882,13 @@ export default function App() {
               </div>
 
               {/* Bar Kanan (Docked Right Side Panel) */}
+              {drawerOpen && (
+                <div
+                  className="mobile-drawer-backdrop"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-hidden="true"
+                />
+              )}
               <SourceReferenceDrawer
                 isOpen={drawerOpen}
                 onClose={() => setDrawerOpen(false)}

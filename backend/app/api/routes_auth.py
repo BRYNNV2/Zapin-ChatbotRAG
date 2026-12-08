@@ -1,6 +1,7 @@
 import json
 import re
 import secrets
+import time
 import urllib.request
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Header, status
@@ -49,6 +50,48 @@ class AuthResponse(BaseModel):
     message: str
     token: str
     user: dict
+
+_TOKEN_CACHE_TTL_SECONDS = 120.0
+_TOKEN_USER_ID_CACHE: dict[str, tuple[str, float]] = {}
+
+def _cache_token_user_id(token: Optional[str], user_id: Optional[str]):
+    if token and user_id:
+        _TOKEN_USER_ID_CACHE[token] = (user_id, time.monotonic() + _TOKEN_CACHE_TTL_SECONDS)
+
+def invalidate_token_cache(token: Optional[str] = None, user_id: Optional[str] = None):
+    if token:
+        _TOKEN_USER_ID_CACHE.pop(token, None)
+    if user_id:
+        stale_tokens = [k for k, (uid, _) in _TOKEN_USER_ID_CACHE.items() if uid == user_id]
+        for k in stale_tokens:
+            _TOKEN_USER_ID_CACHE.pop(k, None)
+
+def get_current_user_id_optional(
+    authorization: Optional[str] = Header(None),
+    db: Session = Depends(get_db)
+) -> Optional[str]:
+    """Mengambil user_id dari Bearer token dengan cache memori TTL agar tidak memicu query DB berulang."""
+    if not authorization or not db:
+        return None
+    try:
+        parts = authorization.split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            token = parts[1]
+            cached = _TOKEN_USER_ID_CACHE.get(token)
+            now = time.monotonic()
+            if cached:
+                uid, expires_at = cached
+                if now < expires_at:
+                    return uid
+                _TOKEN_USER_ID_CACHE.pop(token, None)
+
+            row = db.query(User.id).filter(User.session_token == token).first()
+            if row and row[0]:
+                _cache_token_user_id(token, row[0])
+                return row[0]
+    except Exception:
+        pass
+    return None
 
 def get_current_user_optional(
     authorization: Optional[str] = Header(None),
@@ -125,6 +168,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    _cache_token_user_id(token, new_user.id)
 
     return AuthResponse(
         status="success",
@@ -160,8 +204,10 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
 
     # Perbarui session token
     token = generate_session_token()
+    invalidate_token_cache(user_id=user.id)
     user.session_token = token
     db.commit()
+    _cache_token_user_id(token, user.id)
 
     return AuthResponse(
         status="success",
@@ -236,6 +282,7 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
     if user:
         # User sudah ada -> login & update session token
         token = generate_session_token()
+        invalidate_token_cache(user_id=user.id)
         user.session_token = token
         if not user.full_name and full_name:
             user.full_name = full_name
@@ -243,6 +290,7 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
             user.avatar_url = user_info["picture"]
         db.commit()
         db.refresh(user)
+        _cache_token_user_id(token, user.id)
         return AuthResponse(
             status="success",
             message="Berhasil masuk dengan akun Google.",
@@ -275,6 +323,7 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
+        _cache_token_user_id(token, new_user.id)
 
         return AuthResponse(
             status="success",
@@ -379,6 +428,7 @@ def delete_me(
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
+    invalidate_token_cache(user_id=current_user.id)
     db.delete(current_user)
     db.commit()
     return {
@@ -455,6 +505,7 @@ def get_usage_stats(
 def logout(current_user: Optional[User] = Depends(get_current_user_optional), db: Session = Depends(get_db)):
     """Keluar dan mencabut token sesi."""
     if current_user and db:
+        invalidate_token_cache(token=current_user.session_token, user_id=current_user.id)
         current_user.session_token = None
         db.commit()
     return {"status": "success", "message": "Berhasil keluar."}
