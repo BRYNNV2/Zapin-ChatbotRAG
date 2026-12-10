@@ -36,9 +36,12 @@ def ask_zapin_assistant(req: ChatRequest, db: Session = Depends(get_db)):
             language=req.language
         )
 
-        suggested_title = rag_service.generate_conversation_title(
-            clean_q, response.get("sources")
-        )
+        if response.get("retrieval_method") in ("Conversational Greeting", "Hybrid Query Router (LLM Chitchat)"):
+            suggested_title = None
+        else:
+            suggested_title = rag_service.generate_conversation_title(
+                clean_q, response.get("sources")
+            )
         resolved_session_title = suggested_title
 
         # 2. Jika session_id disediakan, db aktif, dan bukan mode tamu, simpan percakapan ke PostgreSQL

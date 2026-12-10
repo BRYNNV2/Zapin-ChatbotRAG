@@ -67,7 +67,8 @@ export default function ChatHistorySidebar({
   onOpenAuthModal,
   onOpenSettings,
   onLogout,
-  setSettingsSubTab
+  setSettingsSubTab,
+  onCloseMobileSidebar
 }) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showHelpSubmenu, setShowHelpSubmenu] = useState(false);
@@ -236,15 +237,15 @@ export default function ChatHistorySidebar({
   const handleMenuItemClick = (type) => {
     setShowProfileMenu(false);
     setShowHelpSubmenu(false);
+    if (onCloseMobileSidebar) onCloseMobileSidebar();
 
-    if (currentUser && onOpenSettings) {
-      if (type === 'settings' || type === 'profile') {
-        onOpenSettings('account');
-        return;
-      } else if (type === 'personalization') {
+    if (onOpenSettings && (type === 'settings' || (currentUser && (type === 'profile' || type === 'personalization')))) {
+      if (type === 'personalization') {
         onOpenSettings('personalization');
-        return;
+      } else {
+        onOpenSettings('account');
       }
+      return;
     }
 
     if (type === 'settings') {
@@ -259,6 +260,7 @@ export default function ChatHistorySidebar({
     clearHelpHoverTimeout();
     setShowHelpSubmenu(false);
     setShowProfileMenu(false);
+    if (onCloseMobileSidebar) onCloseMobileSidebar();
     setHelpModalSection(sectionKey);
   };
 
@@ -302,7 +304,10 @@ export default function ChatHistorySidebar({
         <button
           type="button"
           className="sidebar-nav-item"
-          onClick={() => setSearchChatOpen(true)}
+          onClick={() => {
+            if (onCloseMobileSidebar) onCloseMobileSidebar();
+            setSearchChatOpen(true);
+          }}
           title="Cari obrolan (Ctrl+K)"
         >
           <Search size={16} />
@@ -311,7 +316,10 @@ export default function ChatHistorySidebar({
 
         <button
           className="sidebar-nav-item"
-          onClick={() => setActiveModal('about')}
+          onClick={() => {
+            if (onCloseMobileSidebar) onCloseMobileSidebar();
+            setActiveModal('about');
+          }}
         >
           <HelpCircle size={16} />
           <span>Tentang ZapinAI</span>

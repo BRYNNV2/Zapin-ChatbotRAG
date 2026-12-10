@@ -13,6 +13,10 @@ import {
 
 import MarkdownMessage from './MarkdownMessage';
 
+const AI_AVATAR_IDLE = '/ai-mascot-idle.webp';
+const AI_AVATAR_STATIC = '/ai-avatar-3d-static.webp';
+const AI_AVATAR_THINKING = '/ai-mascot-thinking.webp';
+
 export default function ChatContainer({
   messages,
   onSendMessage,
@@ -105,6 +109,15 @@ export default function ChatContainer({
         /* CLEAN LIGHT HOME VIEW (PERSIS REFERENSI) */
         <div className="clean-home-shell">
           <div className="clean-home-center">
+            <div className="home-mascot-wrap">
+              <img
+                src={AI_AVATAR_IDLE}
+                alt="ZapinAI 3D Mascot"
+                className="home-mascot-gif"
+                decoding="async"
+              />
+            </div>
+
             <h1 className="clean-home-heading">
               {currentUser ? (
                 <>
@@ -198,9 +211,11 @@ export default function ChatContainer({
                     <div className="kimi-assistant-wrap">
                       <div className="kimi-assistant-avatar">
                         <img
-                          src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
-                          alt="ZAPIN"
-                          className="assistant-avatar-img"
+                          src={AI_AVATAR_STATIC}
+                          alt="ZapinAI"
+                          className="assistant-avatar-img assistant-avatar-3d"
+                          decoding="async"
+                          loading="lazy"
                         />
                       </div>
 
@@ -265,7 +280,14 @@ export default function ChatContainer({
                     fontSize: '0.88rem'
                   }}
                 >
-                  <Sparkles size={16} color="#b45309" className="animate-spin-slow" />
+                  <div className="kimi-assistant-avatar is-thinking">
+                    <img
+                      src={AI_AVATAR_THINKING}
+                      alt="Memuat"
+                      className="assistant-avatar-img assistant-avatar-3d"
+                      decoding="async"
+                    />
+                  </div>
                   <span>Memuat percakapan...</span>
                 </div>
               )}
@@ -273,11 +295,12 @@ export default function ChatContainer({
               {isLoading && (
                 <div className="kimi-message-row assistant">
                   <div className="kimi-assistant-wrap">
-                    <div className="kimi-assistant-avatar">
+                    <div className="kimi-assistant-avatar is-thinking">
                       <img
-                        src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
-                        alt="ZAPIN"
-                        className="assistant-avatar-img"
+                        src={AI_AVATAR_THINKING}
+                        alt="ZapinAI sedang berpikir"
+                        className="assistant-avatar-img assistant-avatar-3d"
+                        decoding="async"
                       />
                     </div>
                     <div className="kimi-assistant-content" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-secondary)' }}>

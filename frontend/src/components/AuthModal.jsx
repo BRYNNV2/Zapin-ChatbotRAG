@@ -32,6 +32,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     if (isOpen) {
       setIsRegister(initialMode === 'register');
       setErrorMsg('');
+      setShowOfficialGoogleBtn(false);
     }
   }, [isOpen, initialMode]);
   const [countryCode, setCountryCode] = useState('+62');
@@ -44,7 +45,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [showOfficialGoogleBtn, setShowOfficialGoogleBtn] = useState(false);
   const googleBtnContainerRef = useRef(null);
+  const tokenClientRef = useRef(null);
+  const googleAuthHandlerRef = useRef(null);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -81,37 +85,103 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     }
   };
 
+  googleAuthHandlerRef.current = handleGoogleAuthResponse;
+
+  const renderOfficialGoogleButton = () => {
+    if (!window.google?.accounts?.id || !googleBtnContainerRef.current) return;
+    try {
+      googleBtnContainerRef.current.innerHTML = '';
+      const btnWidth = Math.min(320, Math.max(240, window.innerWidth - 80));
+      window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: btnWidth,
+        text: 'continue_with',
+        shape: 'pill',
+        locale: 'id'
+      });
+    } catch (e) {
+      console.warn('Google renderButton error:', e);
+    }
+  };
+
+  const triggerGoogleOneTapFallback = (blockedPopup = false) => {
+    setShowOfficialGoogleBtn(true);
+    setTimeout(renderOfficialGoogleButton, 0);
+
+    if (window.google?.accounts?.id) {
+      try {
+        window.google.accounts.id.prompt((notification) => {
+          if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+            const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+            if (blockedPopup || inIframe) {
+              setErrorMsg(
+                'Pop-up pilih akun Google terblokir di mode simulator/browser. Izinkan pop-up, gunakan tombol Google di bawah, atau coba di Chrome DevTools / tab browser langsung.'
+              );
+            } else {
+              setErrorMsg(
+                'Kartu pilih akun Google tidak dapat ditampilkan otomatis. Silakan tekan tombol Google di bawah atau masuk dengan email/kata sandi.'
+              );
+            }
+          }
+        });
+      } catch (e) {
+        console.warn('Google One Tap fallback notice:', e);
+      }
+    }
+  };
+
+  const createTokenClient = () => {
+    if (!window.google?.accounts?.oauth2) return null;
+    return window.google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: 'email profile openid',
+      callback: (tokenResponse) => {
+        if (tokenResponse?.error) {
+          setLoading(false);
+          setErrorMsg(`Login Google dibatalkan atau gagal: ${tokenResponse.error}`);
+          return;
+        }
+        if (tokenResponse?.access_token) {
+          googleAuthHandlerRef.current?.({ access_token: tokenResponse.access_token });
+        }
+      },
+      error_callback: (err) => {
+        setLoading(false);
+        if (err?.type === 'popup_closed') {
+          return;
+        }
+        triggerGoogleOneTapFallback(true);
+      }
+    });
+  };
+
   const handleGoogleLogin = () => {
     if (!agreed) {
       setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
       return;
     }
+    setErrorMsg('');
 
     // Gunakan OAuth2 Token Client (membuka popup Google resmi)
     if (window.google?.accounts?.oauth2) {
       try {
-        const tokenClient = window.google.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT_ID,
-          scope: 'email profile openid',
-          callback: (tokenResponse) => {
-            if (tokenResponse?.error) {
-              setErrorMsg(`Login Google dibatalkan atau gagal: ${tokenResponse.error}`);
-              return;
-            }
-            if (tokenResponse?.access_token) {
-              handleGoogleAuthResponse({ access_token: tokenResponse.access_token });
-            }
-          }
-        });
-        tokenClient.requestAccessToken({ prompt: 'select_account' });
+        if (!tokenClientRef.current) {
+          tokenClientRef.current = createTokenClient();
+        }
+        if (tokenClientRef.current) {
+          tokenClientRef.current.requestAccessToken({ prompt: 'select_account' });
+          return;
+        }
       } catch (err) {
         console.error('OAuth2 token client error:', err);
-        if (window.google?.accounts?.id) {
-          window.google.accounts.id.prompt();
-        }
+        triggerGoogleOneTapFallback(true);
+        return;
       }
-    } else if (window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
+    }
+
+    if (window.google?.accounts?.id) {
+      triggerGoogleOneTapFallback(false);
     } else {
       setErrorMsg('Layanan Google Sign-In sedang dimuat. Pastikan koneksi internet aktif dan coba sesaat lagi.');
     }
@@ -126,31 +196,46 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
           window.google.accounts.id.initialize({
             client_id: GOOGLE_CLIENT_ID,
             callback: (res) => {
-              if (res.credential) {
-                handleGoogleAuthResponse({ credential: res.credential });
+              if (res?.credential) {
+                googleAuthHandlerRef.current?.({ credential: res.credential });
               }
             },
             auto_select: false,
-            cancel_on_tap_outside: true
+            cancel_on_tap_outside: true,
+            ux_mode: 'popup'
           });
         } catch (e) {
           console.warn('Google GSI init notice:', e);
         }
       }
+
+      if (window.google?.accounts?.oauth2 && !tokenClientRef.current) {
+        try {
+          tokenClientRef.current = createTokenClient();
+        } catch (e) {
+          console.warn('Google OAuth2 pre-init notice:', e);
+        }
+      }
     };
 
-    if (window.google?.accounts?.id) {
+    if (window.google?.accounts?.id || window.google?.accounts?.oauth2) {
       initGoogleGsi();
     } else {
       const checkInterval = setInterval(() => {
-        if (window.google?.accounts?.id) {
+        if (window.google?.accounts?.id || window.google?.accounts?.oauth2) {
           clearInterval(checkInterval);
           initGoogleGsi();
         }
       }, 300);
       return () => clearInterval(checkInterval);
     }
-  }, [isOpen, agreed]);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && showOfficialGoogleBtn) {
+      renderOfficialGoogleButton();
+    }
+  }, [isOpen, showOfficialGoogleBtn]);
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
@@ -328,7 +413,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                   setIdentifier(e.target.value);
                   setErrorMsg('');
                 }}
-                autoFocus
+                autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
               />
             </div>
 
@@ -403,7 +488,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
               <GoogleIcon />
               <span>{loading ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}</span>
             </button>
-            <div ref={googleBtnContainerRef} id="google-hidden-container" style={{ display: 'none' }} />
+            {showOfficialGoogleBtn && (
+              <div ref={googleBtnContainerRef} className="auth-google-official-wrap" />
+            )}
 
             {/* Link Toggle Mode */}
             <div className="auth-kimi-extra-links">

@@ -4,7 +4,7 @@ import time
 import requests
 from typing import List, Dict, Any, Optional, Tuple
 from app.core.config import settings
-from app.core.prompts import ZAPIN_SYSTEM_PERSONA, RAG_GENERATION_PROMPT, BASELINE_NO_RAG_PROMPT
+from app.core.prompts import ZAPIN_SYSTEM_PERSONA, RAG_GENERATION_PROMPT, BASELINE_NO_RAG_PROMPT, QUERY_ROUTER_PROMPT
 from app.services.embedding_service import embedding_service
 from app.services.vector_store import vector_store
 
@@ -86,7 +86,9 @@ class RAGService:
         self,
         model_name: str,
         contents: List[Dict[str, Any]],
-        timeout: int = 30
+        timeout: int = 30,
+        max_output_tokens: int = 4096,
+        temperature: float = 0.3
     ) -> requests.Response:
         """Mengirim payload contents ke endpoint generateContent Gemini."""
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
@@ -99,16 +101,24 @@ class RAGService:
             json={
                 "contents": contents,
                 "generationConfig": {
-                    "maxOutputTokens": 4096,
-                    "temperature": 0.3
+                    "maxOutputTokens": max_output_tokens,
+                    "temperature": temperature
                 }
             },
             timeout=timeout
         )
 
-    def _generate_with_gemini(self, prompt: str) -> str:
+    def _generate_with_gemini(
+        self,
+        prompt: str,
+        max_output_tokens: int = 4096,
+        temperature: float = 0.3,
+        timeout: int = 30,
+        allow_continuation: bool = True,
+        preferred_models: Optional[List[str]] = None
+    ) -> str:
         """Memanggil Google Gemini REST API dengan timeout memadai, multi-part extraction, dan auto-continuation."""
-        raw_candidates = [
+        raw_candidates = preferred_models or [
             settings.GEMINI_MODEL,
             "gemini-3.6-flash",
             "gemini-3.5-flash-lite",
@@ -122,7 +132,13 @@ class RAGService:
         for model_name in models_to_try:
             try:
                 initial_contents = [{"role": "user", "parts": [{"text": prompt}]}]
-                resp = self._call_gemini_contents(model_name, initial_contents, timeout=30)
+                resp = self._call_gemini_contents(
+                    model_name,
+                    initial_contents,
+                    timeout=timeout,
+                    max_output_tokens=max_output_tokens,
+                    temperature=temperature
+                )
                 if resp.status_code == 200:
                     data = resp.json()
                     candidates = data.get("candidates") or []
@@ -136,7 +152,7 @@ class RAGService:
                                 f"[RAGService] Model {model_name} finishReason={finish_reason} "
                                 f"parts={len(parts)} chars={len(full_text)}"
                             )
-                            if finish_reason == "MAX_TOKENS":
+                            if allow_continuation and finish_reason == "MAX_TOKENS":
                                 cont_contents = [
                                     {"role": "user", "parts": [{"text": prompt}]},
                                     {"role": "model", "parts": [{"text": full_text}]},
@@ -153,7 +169,13 @@ class RAGService:
                                     }
                                 ]
                                 try:
-                                    cont_resp = self._call_gemini_contents(model_name, cont_contents, timeout=30)
+                                    cont_resp = self._call_gemini_contents(
+                                        model_name,
+                                        cont_contents,
+                                        timeout=timeout,
+                                        max_output_tokens=max_output_tokens,
+                                        temperature=temperature
+                                    )
                                     if cont_resp.status_code == 200:
                                         cont_cands = cont_resp.json().get("candidates") or []
                                         if cont_cands:
@@ -205,6 +227,75 @@ class RAGService:
         else:
             summary += "*(Catatan: Anda dapat memasukkan Google Gemini API Key pada file `.env` untuk sintesis gaya bahasa LLM yang sepenuhnya dinamis).* "
         return summary
+
+    @staticmethod
+    def _parse_router_output(raw_text: str) -> Tuple[str, str]:
+        """Mem-parsing output Gemini Query Router secara fail-closed (CHITCHAT vs OUT_OF_DOMAIN)."""
+        cleaned = (raw_text or "").strip()
+        if not cleaned:
+            return ("OUT_OF_DOMAIN", "")
+
+        lines = cleaned.splitlines()
+        lines[0] = re.sub(r'^[*`#\s]+', '', lines[0])
+        normalized = "\n".join(lines).strip()
+
+        match = re.match(
+            r'^CHITCHAT(?:[*`]*\s*[:|\-]\s*[*`]*|\s*[*`]*\n+|\s*[*`]*$)(.*)$',
+            normalized,
+            flags=re.IGNORECASE | re.DOTALL
+        )
+        if not match:
+            return ("OUT_OF_DOMAIN", "")
+
+        reply_text = match.group(1).strip().strip('"\'').strip()
+        if len(reply_text) > 700:
+            return ("OUT_OF_DOMAIN", "")
+
+        return ("CHITCHAT", reply_text)
+
+    def _route_unmatched_query_with_gemini(self, query: str, lang: str = "id") -> Optional[str]:
+        """Tahap 3 Hybrid Query Router: mengklasifikasikan kueri singkat yang tidak cocok korpus sebagai CHITCHAT atau OUT_OF_DOMAIN."""
+        if not self._gemini_configured:
+            return None
+        if not query or len(query) > 120 or len(query.split()) > 15:
+            return None
+
+        if lang == "en":
+            target_language = "natural, polite English"
+        elif lang == "ms":
+            target_language = "Bahasa Melayu Riau yang santun"
+        else:
+            target_language = "Bahasa Indonesia yang ramah dan santun"
+
+        router_prompt = QUERY_ROUTER_PROMPT.format(
+            target_language=target_language,
+            query=query
+        )
+        preferred_models = [
+            settings.GEMINI_MODEL,
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.6-flash",
+            "gemini-flash-latest"
+        ]
+
+        try:
+            raw = self._generate_with_gemini(
+                router_prompt,
+                max_output_tokens=1536,
+                temperature=0.1,
+                timeout=10,
+                allow_continuation=False,
+                preferred_models=preferred_models
+            )
+            label, reply = self._parse_router_output(raw)
+            if label == "CHITCHAT":
+                return reply if reply else self._generate_conversational_response(query, intent="greeting", lang=lang)
+            print(f"[RAGService] Hybrid Query Router -> OUT_OF_DOMAIN untuk kueri: {query!r}")
+            return None
+        except Exception as e:
+            print(f"[RAGService] Peringatan Hybrid Query Router (fail closed): {e}")
+            return None
 
     @staticmethod
     def _normalize_conversational(query: str) -> Tuple[str, str]:
@@ -374,7 +465,7 @@ class RAGService:
 
         # 6. Sapaan & salam (ID & EN)
         greeting_phrases = (
-            "hai", "halo", "helo", "hello", "hi", "hey",
+            "hai", "hay", "halo", "helo", "hello", "hi", "hey",
             "assalamualaikum", "asalamualaikum", "assalam", "asalam", "salam",
             "selamat pagi", "selamat siang", "selamat sore", "selamat malam",
             "pagi", "siang", "sore", "malam", "permisi", "punten",
@@ -607,6 +698,19 @@ class RAGService:
         t_ret = time.perf_counter() - t_ret_start
 
         if not retrieved_chunks:
+            routed_chitchat = self._route_unmatched_query_with_gemini(clean_q, lang=lang)
+            if routed_chitchat:
+                return {
+                    "query": clean_q,
+                    "answer": routed_chitchat,
+                    "sources": [],
+                    "cited_citations": [],
+                    "retrieval_method": "Hybrid Query Router (LLM Chitchat)",
+                    "retrieved_count": 0,
+                    "highest_similarity": 1.0,
+                    "source_traceability_rate": 1.0
+                }
+
             if lang == "en":
                 fallback_msg = (
                     "Based on our current expert-validated Zapin cultural knowledge base, "

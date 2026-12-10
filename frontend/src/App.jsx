@@ -89,6 +89,7 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const openAuthModal = (mode = 'login') => {
+    closeSidebarOnMobile();
     setAuthModalMode(mode === 'register' ? 'register' : 'login');
     setAuthModalOpen(true);
   };
@@ -264,6 +265,7 @@ export default function App() {
     setActiveSources([]);
     setDrawerOpen(false);
     setSettingsModalOpen(false);
+    closeSidebarOnMobile();
   };
 
   const handleUserUpdated = (updatedUser) => {
@@ -710,6 +712,7 @@ export default function App() {
       setPreviousTab(activeTab);
     }
     setActiveTab(tab);
+    closeSidebarOnMobile();
   };
 
   useEffect(() => {
@@ -780,6 +783,7 @@ export default function App() {
         onOpenAuthModal={openAuthModal}
         onOpenSettings={openSettings}
         onLogout={handleLogout}
+        onCloseMobileSidebar={closeSidebarOnMobile}
       />
 
       {/* Main Content Stage */}
