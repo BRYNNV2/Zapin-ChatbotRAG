@@ -17,6 +17,22 @@ const AI_AVATAR_IDLE = '/ai-mascot-idle.webp';
 const AI_AVATAR_STATIC = '/ai-avatar-3d-static.webp';
 const AI_AVATAR_THINKING = '/ai-mascot-thinking.webp';
 
+const LOADING_STEPS_ID = [
+  { delay: 0, text: 'Memahami maksud pertanyaan Anda...' },
+  { delay: 1800, text: 'Mengonversi pertanyaan ke vektor Sentence-BERT...' },
+  { delay: 3800, text: 'Mencari rujukan tervalidasi di korpus Tari Zapin...' },
+  { delay: 6000, text: 'Menemukan rujukan relevan & memverifikasi sitasi...' },
+  { delay: 8400, text: 'Menyusun jawaban terbaik untuk Anda...' }
+];
+
+const LOADING_STEPS_EN = [
+  { delay: 0, text: 'Understanding your question...' },
+  { delay: 1800, text: 'Encoding query with Sentence-BERT...' },
+  { delay: 3800, text: 'Searching validated Zapin cultural corpus...' },
+  { delay: 6000, text: 'Found relevant references & verifying citations...' },
+  { delay: 8400, text: 'Composing your verified response...' }
+];
+
 export default function ChatContainer({
   messages,
   onSendMessage,
@@ -31,10 +47,27 @@ export default function ChatContainer({
   const [inputQuery, setInputQuery] = useState('');
   const [showCapabilities, setShowCapabilities] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState(null);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const messagesEndRef = useRef(null);
   const scrollAreaRef = useRef(null);
   const textareaRef = useRef(null);
   const prevSessionIdRef = useRef(activeSessionId);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setLoadingStepIdx(0);
+      return;
+    }
+
+    setLoadingStepIdx(0);
+    const timers = LOADING_STEPS_ID.slice(1).map((step, idx) =>
+      setTimeout(() => setLoadingStepIdx(idx + 1), step.delay)
+    );
+
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [isLoading]);
 
   useEffect(() => {
     const isSessionSwitch = prevSessionIdRef.current !== activeSessionId;
@@ -292,24 +325,33 @@ export default function ChatContainer({
                 </div>
               )}
 
-              {isLoading && (
-                <div className="kimi-message-row assistant">
-                  <div className="kimi-assistant-wrap">
-                    <div className="kimi-assistant-avatar is-thinking">
-                      <img
-                        src={AI_AVATAR_THINKING}
-                        alt="ZapinAI sedang berpikir"
-                        className="assistant-avatar-img assistant-avatar-3d"
-                        decoding="async"
-                      />
-                    </div>
-                    <div className="kimi-assistant-content" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-secondary)' }}>
-                      <Sparkles size={15} color="#b45309" className="animate-spin-slow" />
-                      <span style={{ fontSize: '0.88rem' }}>Mencocokkan dense embeddings Sentence-BERT &amp; rujukan pakar...</span>
+              {isLoading && (() => {
+                const activeSteps =
+                  userPrefs?.language === 'en' ? LOADING_STEPS_EN : LOADING_STEPS_ID;
+                const currentStepText =
+                  activeSteps[Math.min(loadingStepIdx, activeSteps.length - 1)].text;
+
+                return (
+                  <div className="kimi-message-row assistant">
+                    <div className="kimi-assistant-wrap">
+                      <div className="kimi-assistant-avatar is-thinking">
+                        <img
+                          src={AI_AVATAR_THINKING}
+                          alt="ZapinAI sedang berpikir"
+                          className="assistant-avatar-img assistant-avatar-3d"
+                          decoding="async"
+                        />
+                      </div>
+                      <div className="kimi-assistant-content rag-thinking-status">
+                        <Sparkles size={15} color="#b45309" className="animate-spin-slow rag-thinking-icon" />
+                        <span key={loadingStepIdx} className="rag-thinking-text">
+                          {currentStepText}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div ref={messagesEndRef} />
             </div>

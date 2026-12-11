@@ -1255,6 +1255,35 @@ body {
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
 }
 
+.rag-thinking-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  min-height: 38px;
+}
+
+.rag-thinking-icon {
+  flex-shrink: 0;
+}
+
+.rag-thinking-text {
+  font-size: 0.88rem;
+  line-height: 1.4;
+  animation: ragStepFade 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ragStepFade {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .kimi-assistant-content {
   flex: 1;
   color: #0d0d0d;
