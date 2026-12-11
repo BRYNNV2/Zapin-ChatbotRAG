@@ -227,7 +227,55 @@ export default function SettingsPage({
             </div>
           </section>
 
-          {/* Seksi 3: Akun (Hanya tampil bila pengguna sudah login) */}
+          {/* Seksi 3: Tentang ZapinAI */}
+          <section className="settings-clean-section">
+            <h2 className="settings-clean-section-title">Tentang ZapinAI</h2>
+            <div className="settings-clean-card" style={{ padding: '18px 20px' }}>
+              <div className="help-legal-content">
+                <div className="help-legal-meta">
+                  AI Cultural Assistant Budaya Tari Zapin Melayu Riau
+                </div>
+                <div className="help-legal-block">
+                  <h4>1. Ringkasan Sistem</h4>
+                  <p>
+                    <strong>ZapinAI Cultural Assistant</strong> adalah aplikasi asisten tanya jawab
+                    berbasis web yang dirancang untuk mempermudah pelestarian dan penelusuran
+                    pengetahuan autentik Tari Zapin Melayu Riau (sejarah, estetika, ragam gerak,
+                    musik pengiring, busana, dan nilai adat) dari dokumen rujukan tervalidasi.
+                  </p>
+                </div>
+                <div className="help-legal-block">
+                  <h4>2. Arsitektur RAG &amp; Dense Semantic Retrieval</h4>
+                  <p>
+                    Sistem menggabungkan metode <em>Retrieval-Augmented Generation (RAG)</em>{' '}
+                    dengan <strong>Sentence-BERT</strong> (<code>paraphrase-multilingual-MiniLM-L12-v2</code>)
+                    berdimensi 384. Pertanyaan pengguna dicocokkan menggunakan <em>Cosine Similarity</em>{' '}
+                    untuk memilih hingga 4 potongan konteks paling relevan (skor ≥ 0,30) sebelum
+                    disintesis oleh Google Gemini menjadi jawaban berbahasa Indonesia yang terarah.
+                  </p>
+                </div>
+                <div className="help-legal-block">
+                  <h4>3. Fitur Utama Aplikasi</h4>
+                  <p>
+                    Dilengkapi sitasi interaktif <code>[1]–[4]</code> yang terhubung ke panel Bar
+                    Rujukan (menampilkan teks kutipan dan nomor halaman PDF), pencarian obrolan
+                    cepat (<code>Ctrl + K</code>), manajemen riwayat sesi di PostgreSQL Neon,
+                    ekspor riwayat JSON, serta pengaturan tema dan ukuran teks.
+                  </p>
+                </div>
+                <div className="help-legal-block">
+                  <h4>4. Konteks Riset Akademik</h4>
+                  <p>
+                    Dikembangkan sebagai penelitian tugas akhir pada Program Studi Teknik
+                    Informatika, Universitas Maritim Raja Ali Haji (UMRAH), sebagai kontribusi
+                    penerapan kecerdasan buatan pada domain pelestarian warisan budaya daerah.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Seksi 4: Akun (Hanya tampil bila pengguna sudah login) */}
           {currentUser && (
             <section className="settings-clean-section">
               <h2 className="settings-clean-section-title">Akun</h2>

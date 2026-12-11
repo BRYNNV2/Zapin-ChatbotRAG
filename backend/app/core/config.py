@@ -28,6 +28,14 @@ class Settings(BaseSettings):
     
     # Google OAuth2
     GOOGLE_CLIENT_ID: str = "958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com"
+
+    # Email SMTP Settings (pengiriman OTP Gmail / SMTP)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_EMAIL: str = ""
+    SMTP_APP_PASSWORD: str = ""
+    SMTP_FROM_NAME: str = "ZapinAI Cultural Assistant"
+    OTP_EXPIRE_MINUTES: int = 5
     
     # Cloudflare R2 Object Storage (S3-Compatible)
     R2_ACCOUNT_ID: str = ""

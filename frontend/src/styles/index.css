@@ -2459,6 +2459,66 @@ iframe[src*="accounts.google.com/gsi"] {
   margin: 0;
 }
 
+.auth-kimi-subtitle {
+  text-align: center;
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin: 0 0 18px 0;
+}
+
+.auth-input-icon {
+  color: #6b7280;
+  flex-shrink: 0;
+  margin-right: 10px;
+}
+
+.auth-otp-info-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #f4f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.auth-otp-info-text {
+  font-size: 0.76rem;
+  color: #374151;
+  line-height: 1.4;
+}
+
+.auth-otp-change-btn {
+  background: transparent;
+  border: none;
+  color: #0d0d0d;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: underline;
+  flex-shrink: 0;
+}
+
+.auth-otp-input {
+  text-align: center;
+  letter-spacing: 0.38em;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.auth-otp-resend-row {
+  display: flex;
+  justify-content: center;
+  margin-top: -2px;
+}
+
+.auth-otp-countdown {
+  font-size: 0.76rem;
+  color: #6b7280;
+}
+
 .auth-kimi-alert {
   background: #fef2f2;
   border: 1px solid #fecaca;
@@ -3722,6 +3782,25 @@ iframe[src*="accounts.google.com/gsi"] {
 [data-theme="dark"] .auth-kimi-input-box {
   background: #1c1c1c;
   border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .auth-kimi-subtitle,
+[data-theme="dark"] .auth-input-icon,
+[data-theme="dark"] .auth-otp-countdown {
+  color: #a3a3a3;
+}
+
+[data-theme="dark"] .auth-otp-info-banner {
+  background: #1c1c1c;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .auth-otp-info-text {
+  color: #d4d4d4;
+}
+
+[data-theme="dark"] .auth-otp-change-btn {
+  color: #ffffff;
 }
 
 [data-theme="dark"] .auth-kimi-art-panel {

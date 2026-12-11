@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, ChevronDown, Check, Sparkles, Eye, EyeOff } from 'lucide-react';
+import { X, Check, Sparkles, Mail, User } from 'lucide-react';
 import zapinDancerArt from '../assets/zapin_login_dancer.png';
 
 const GOOGLE_CLIENT_ID = '958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com';
@@ -31,16 +31,21 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
   useEffect(() => {
     if (isOpen) {
       setIsRegister(initialMode === 'register');
+      setOtpStep('email');
+      setOtpCode('');
+      setOtpInfoMsg('');
+      setResendCooldown(0);
       setErrorMsg('');
       setShowOfficialGoogleBtn(false);
     }
   }, [isOpen, initialMode]);
-  const [countryCode, setCountryCode] = useState('+62');
-  const [showCountryMenu, setShowCountryMenu] = useState(false);
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
+
+  const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpStep, setOtpStep] = useState('email'); // 'email' | 'verify'
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpInfoMsg, setOtpInfoMsg] = useState('');
   const [agreed, setAgreed] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -49,6 +54,14 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
   const googleBtnContainerRef = useRef(null);
   const tokenClientRef = useRef(null);
   const googleAuthHandlerRef = useRef(null);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -238,14 +251,17 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     }
   }, [isOpen, showOfficialGoogleBtn]);
 
-  const handleSubmit = async (e) => {
+  const isValidEmail = (val) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((val || '').trim());
+
+  const handleSendOtp = async (e) => {
     if (e) e.preventDefault();
     if (!agreed) {
       setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
       return;
     }
-    if (!identifier.trim() || !password.trim()) {
-      setErrorMsg('Silakan lengkapi nomor telepon/email dan kata sandi.');
+    const cleanEmail = email.trim();
+    if (!isValidEmail(cleanEmail)) {
+      setErrorMsg('Masukkan alamat Email / Gmail yang valid.');
       return;
     }
 
@@ -253,58 +269,64 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
-      const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
-      const cleanId = identifier.trim();
-
-      let payload = {};
-      if (isRegister) {
-        // Tentukan apakah identifier adalah nomor hp atau email
-        const isNumeric = /^[0-9+ -]+$/.test(cleanId);
-        const isEmail = cleanId.includes('@');
-
-        let phoneVal = null;
-        let emailVal = null;
-        let usernameVal = '';
-
-        if (isEmail) {
-          emailVal = cleanId;
-          usernameVal = cleanId.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '') || `user_${Date.now()}`;
-        } else if (isNumeric) {
-          phoneVal = cleanId.startsWith('+') ? cleanId : `${countryCode}${cleanId.replace(/^0+/, '')}`;
-          usernameVal = `user_${cleanId.replace(/[^0-9]/g, '').slice(-6)}`;
-          emailVal = `${usernameVal}@zapin.ai`;
-        } else {
-          usernameVal = cleanId;
-          emailVal = `${cleanId}@zapin.ai`;
-        }
-
-        payload = {
-          username: usernameVal,
-          email: emailVal,
-          phone: phoneVal,
-          password: password,
-          full_name: fullName.trim() || usernameVal,
-          role: 'Peneliti / Mahasiswa Budaya'
-        };
-      } else {
-        payload = {
-          identifier: cleanId,
-          password: password
-        };
-      }
-
-      const res = await fetch(`http://localhost:8000${endpoint}`, {
+      const res = await fetch('http://localhost:8000/api/auth/email/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          email: cleanEmail,
+          mode: isRegister ? 'register' : 'login'
+        })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || 'Terjadi kesalahan saat masuk.');
+        throw new Error(data.detail || 'Gagal mengirim kode OTP ke email.');
       }
 
-      // Berhasil login / register
+      setOtpStep('verify');
+      setOtpCode('');
+      setResendCooldown(data.cooldown_seconds || 30);
+      setOtpInfoMsg(
+        data.message || `Kode OTP 6 digit telah dikirim ke ${cleanEmail}.`
+      );
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    if (e) e.preventDefault();
+    if (!agreed) {
+      setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
+      return;
+    }
+    if (otpCode.trim().length !== 6) {
+      setErrorMsg('Masukkan 6 digit kode OTP dari email Anda.');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/email/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otpCode.trim(),
+          mode: isRegister ? 'register' : 'login',
+          full_name: isRegister ? fullName.trim() : undefined
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Verifikasi kode OTP gagal.');
+      }
+
       onAuthSuccess(data.user, data.token);
       onClose();
     } catch (err) {
@@ -313,13 +335,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
       setLoading(false);
     }
   };
-
-  const countryOptions = [
-    { code: '+62', name: 'Indonesia (+62)' },
-    { code: '+60', name: 'Malaysia (+60)' },
-    { code: '+65', name: 'Singapura (+65)' },
-    { code: '+1', name: 'Amerika Serikat (+1)' }
-  ];
 
   if (!isOpen) return null;
 
@@ -351,7 +366,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
         {/* ================= PANEL KANAN: FORM LOGIN KIMI ================= */}
         <div className="auth-kimi-form-panel">
           {/* Header Judul ZAPIN */}
-          <div className="auth-kimi-brand-header">
+          <div className="auth-kimi-brand-header" style={{ marginBottom: '6px' }}>
             <img
               src="/Logo%20Z%20Penari%20dan%20Robot%20Chatbot.png"
               alt="Logo ZAPIN"
@@ -359,6 +374,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
             />
             <h1 className="auth-kimi-title">ZAPIN</h1>
           </div>
+          <p className="auth-kimi-subtitle">
+            {isRegister ? 'Daftar dengan Email OTP atau Google' : 'Masuk dengan Email OTP atau Google'}
+          </p>
 
           {/* Alert Error / Toast Pesan */}
           {errorMsg && (
@@ -373,103 +391,130 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="auth-kimi-form">
-            {/* Input 1: Nomor Telepon atau Email dengan Prefix Dropdown */}
-            <div className="auth-kimi-input-box">
-              <div 
-                className="auth-kimi-country-btn"
-                onClick={() => setShowCountryMenu(!showCountryMenu)}
-                title="Pilih kode negara"
-              >
-                <span>{countryCode}</span>
-                <ChevronDown size={14} color="#6b7280" />
-              </div>
-
-              {showCountryMenu && (
-                <div className="auth-country-dropdown animate-fade-in">
-                  {countryOptions.map((opt) => (
-                    <div
-                      key={opt.code}
-                      className={`auth-country-item ${countryCode === opt.code ? 'selected' : ''}`}
-                      onClick={() => {
-                        setCountryCode(opt.code);
-                        setShowCountryMenu(false);
-                      }}
-                    >
-                      <span>{opt.name}</span>
-                      {countryCode === opt.code && <Check size={14} color="#b45309" />}
-                    </div>
-                  ))}
+          <form
+            onSubmit={otpStep === 'verify' ? handleVerifyOtp : handleSendOtp}
+            className="auth-kimi-form"
+          >
+            {otpStep === 'email' ? (
+              <>
+                {/* Input Email / Gmail */}
+                <div className="auth-kimi-input-box">
+                  <Mail size={16} className="auth-input-icon" />
+                  <input
+                    type="email"
+                    className="auth-kimi-input-field"
+                    placeholder="Masukkan alamat Email / Gmail"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    autoComplete="email"
+                    autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
+                  />
                 </div>
-              )}
 
-              <div className="auth-kimi-divider-v" />
+                {/* Input Nama Lengkap saat Daftar */}
+                {isRegister && (
+                  <div className="auth-kimi-input-box">
+                    <User size={16} className="auth-input-icon" />
+                    <input
+                      type="text"
+                      className="auth-kimi-input-field"
+                      placeholder="Nama Lengkap Anda (opsional)"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      autoComplete="name"
+                    />
+                  </div>
+                )}
 
-              <input
-                type="text"
-                className="auth-kimi-input-field"
-                placeholder={isRegister ? "Nomor telepon atau Email baru" : "Nomor telepon atau Email"}
-                value={identifier}
-                onChange={(e) => {
-                  setIdentifier(e.target.value);
-                  setErrorMsg('');
-                }}
-                autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
-              />
-            </div>
+                <button
+                  type="submit"
+                  className={`auth-kimi-submit-btn ${isValidEmail(email) ? 'active' : ''}`}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                      <Sparkles size={16} className="animate-spin-slow" />
+                      Mengirim OTP...
+                    </span>
+                  ) : (
+                    'Kirim Kode OTP'
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="auth-otp-info-banner">
+                  <div className="auth-otp-info-text">
+                    {otpInfoMsg || `Kode OTP dikirim ke ${email.trim()}`}
+                  </div>
+                  <button
+                    type="button"
+                    className="auth-otp-change-btn"
+                    onClick={() => {
+                      setOtpStep('email');
+                      setOtpCode('');
+                      setErrorMsg('');
+                    }}
+                  >
+                    Ubah email
+                  </button>
+                </div>
 
-            {/* Input Tambahan Nama Lengkap saat Daftar */}
-            {isRegister && (
-              <div className="auth-kimi-input-box">
-                <input
-                  type="text"
-                  className="auth-kimi-input-field"
-                  placeholder="Nama Lengkap Anda"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
+                <div className="auth-kimi-input-box">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    className="auth-kimi-input-field auth-otp-input"
+                    placeholder="000000"
+                    value={otpCode}
+                    onChange={(e) => {
+                      setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      setErrorMsg('');
+                    }}
+                    autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className={`auth-kimi-submit-btn ${otpCode.length === 6 ? 'active' : ''}`}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                      <Sparkles size={16} className="animate-spin-slow" />
+                      Memverifikasi...
+                    </span>
+                  ) : isRegister ? (
+                    'Verifikasi & Daftar'
+                  ) : (
+                    'Verifikasi & Masuk'
+                  )}
+                </button>
+
+                <div className="auth-otp-resend-row">
+                  {resendCooldown > 0 ? (
+                    <span className="auth-otp-countdown">
+                      Kirim ulang kode dalam {resendCooldown} dtk
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="auth-kimi-text-link"
+                      onClick={() => handleSendOtp()}
+                      disabled={loading}
+                    >
+                      Kirim ulang kode OTP
+                    </button>
+                  )}
+                </div>
+              </>
             )}
-
-            {/* Input 2: Kata Sandi / Kode Verifikasi */}
-            <div className="auth-kimi-input-box">
-              <input
-                type={showPassword ? "text" : "password"}
-                className="auth-kimi-input-field"
-                placeholder={isRegister ? "Buat Kata Sandi (min. 6 karakter)" : "Kata Sandi"}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setErrorMsg('');
-                }}
-              />
-              <button
-                type="button"
-                className="auth-kimi-eye-btn"
-                onClick={() => setShowPassword(!showPassword)}
-                title={showPassword ? "Sembunyikan sandi" : "Lihat sandi"}
-              >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-
-            {/* Tombol Utama: Login / Daftar */}
-            <button
-              type="submit"
-              className={`auth-kimi-submit-btn ${identifier.trim() && password.trim() ? 'active' : ''}`}
-              disabled={loading}
-            >
-              {loading ? (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                  <Sparkles size={16} className="animate-spin-slow" />
-                  Memproses...
-                </span>
-              ) : isRegister ? (
-                'Daftar gratis'
-              ) : (
-                'Masuk'
-              )}
-            </button>
 
             {/* Pemisah OR */}
             <div className="auth-kimi-or-line">
@@ -501,6 +546,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                 className="auth-kimi-text-link"
                 onClick={() => {
                   setIsRegister(!isRegister);
+                  setOtpStep('email');
+                  setOtpCode('');
+                  setOtpInfoMsg('');
                   setErrorMsg('');
                 }}
               >

@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -13,6 +15,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.db.models import User, Conversation, ChatMessage
 from app.core.security import hash_password, verify_password, generate_session_token
+from app.services.email_service import email_service
 from app.services.vector_store import vector_store
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -29,6 +32,16 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     identifier: str  # username, email, or phone number
     password: str
+
+class SendEmailOtpRequest(BaseModel):
+    email: EmailStr
+    mode: Optional[str] = "login"  # "login" atau "register"
+
+class VerifyEmailOtpRequest(BaseModel):
+    email: EmailStr
+    otp: str
+    mode: Optional[str] = "login"
+    full_name: Optional[str] = None
 
 class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = None
@@ -214,6 +227,174 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         message="Berhasil masuk.",
         token=token,
         user=user.to_dict()
+    )
+
+_EMAIL_OTP_STORE: dict[str, dict] = {}
+_OTP_RESEND_COOLDOWN_SECONDS = 30
+_OTP_MAX_ATTEMPTS = 5
+
+def _hash_otp(email: str, otp: str, salt: str) -> str:
+    payload = f"{email}:{otp}:{salt}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+@router.post("/email/send-otp")
+def send_email_otp(req: SendEmailOtpRequest, db: Session = Depends(get_db)):
+    """Mengirim kode OTP 6 digit ke email pengguna untuk daftar atau masuk."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    clean_email = req.email.strip().lower()
+    clean_mode = "register" if (req.mode or "").strip().lower() == "register" else "login"
+
+    existing_user = db.query(User).filter(User.email == clean_email).first()
+    if clean_mode == "register" and existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email ini sudah terdaftar. Silakan masuk menggunakan akun tersebut."
+        )
+    if clean_mode == "login" and not existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Email belum terdaftar. Silakan pilih Daftar gratis terlebih dahulu."
+        )
+
+    now = time.monotonic()
+    prev_record = _EMAIL_OTP_STORE.get(clean_email)
+    if prev_record:
+        elapsed = now - prev_record["last_sent_at"]
+        if elapsed < _OTP_RESEND_COOLDOWN_SECONDS:
+            remaining = max(1, int(_OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Tunggu {remaining} detik sebelum meminta kode OTP baru."
+            )
+
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    salt = secrets.token_hex(8)
+    expire_minutes = max(1, int(settings.OTP_EXPIRE_MINUTES or 5))
+
+    _EMAIL_OTP_STORE[clean_email] = {
+        "otp_hash": _hash_otp(clean_email, otp_code, salt),
+        "salt": salt,
+        "expires_at": now + (expire_minutes * 60),
+        "last_sent_at": now,
+        "attempts": 0,
+        "mode": clean_mode
+    }
+
+    try:
+        _, delivery_mode = email_service.send_otp_email(
+            clean_email,
+            otp_code,
+            mode=clean_mode,
+            expire_minutes=expire_minutes
+        )
+    except Exception:
+        _EMAIL_OTP_STORE.pop(clean_email, None)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Gagal mengirim email OTP. Periksa konfigurasi SMTP Gmail di backend/.env."
+        )
+
+    msg = (
+        f"Kode OTP 6 digit telah dikirim ke {clean_email}. Periksa kotak masuk atau folder spam."
+        if delivery_mode == "email"
+        else "Mode pengembangan: SMTP Gmail belum diatur di backend/.env. Lihat kode OTP di terminal backend."
+    )
+
+    return {
+        "status": "success",
+        "delivery": delivery_mode,
+        "email": clean_email,
+        "expires_in": expire_minutes * 60,
+        "cooldown_seconds": _OTP_RESEND_COOLDOWN_SECONDS,
+        "message": msg
+    }
+
+@router.post("/email/verify-otp", response_model=AuthResponse)
+def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db)):
+    """Memverifikasi kode OTP 6 digit dari email lalu masuk atau mendaftarkan akun baru."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    clean_email = req.email.strip().lower()
+    clean_otp = re.sub(r"\D", "", req.otp or "")
+    if len(clean_otp) != 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP harus terdiri dari 6 digit angka."
+        )
+
+    record = _EMAIL_OTP_STORE.get(clean_email)
+    now = time.monotonic()
+    if not record or now > record["expires_at"]:
+        _EMAIL_OTP_STORE.pop(clean_email, None)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode."
+        )
+
+    if record["attempts"] >= _OTP_MAX_ATTEMPTS:
+        _EMAIL_OTP_STORE.pop(clean_email, None)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Terlalu banyak percobaan salah. Silakan kirim ulang kode OTP baru."
+        )
+
+    expected_hash = record["otp_hash"]
+    actual_hash = _hash_otp(clean_email, clean_otp, record["salt"])
+    if not hmac.compare_digest(expected_hash, actual_hash):
+        record["attempts"] += 1
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP tidak sesuai. Periksa kembali kode 6 digit Anda."
+        )
+
+    _EMAIL_OTP_STORE.pop(clean_email, None)
+
+    user = db.query(User).filter(User.email == clean_email).first()
+    token = generate_session_token()
+
+    if user:
+        invalidate_token_cache(user_id=user.id)
+        user.session_token = token
+        db.commit()
+        db.refresh(user)
+        _cache_token_user_id(token, user.id)
+        return AuthResponse(
+            status="success",
+            message="Berhasil masuk dengan OTP email.",
+            token=token,
+            user=user.to_dict()
+        )
+
+    base_uname = re.sub(r"[^a-z0-9_]", "", clean_email.split("@")[0]) or "user"
+    if len(base_uname) < 3:
+        base_uname = f"{base_uname}user"
+    base_uname = base_uname[:36]
+    candidate_uname = base_uname
+    while db.query(User.id).filter(User.username == candidate_uname).first():
+        candidate_uname = f"{base_uname[:30]}_{secrets.randbelow(9000) + 1000}"
+
+    resolved_name = (req.full_name or "").strip() or clean_email.split("@")[0]
+    new_user = User(
+        username=candidate_uname,
+        email=clean_email,
+        full_name=resolved_name,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        role="Peneliti / Mahasiswa Budaya",
+        session_token=token
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    _cache_token_user_id(token, new_user.id)
+
+    return AuthResponse(
+        status="success",
+        message="Pendaftaran berhasil! Selamat datang di ZapinAI.",
+        token=token,
+        user=new_user.to_dict()
     )
 
 @router.post("/google", response_model=AuthResponse)

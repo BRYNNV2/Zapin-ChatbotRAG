@@ -239,9 +239,11 @@ export default function ChatHistorySidebar({
     setShowHelpSubmenu(false);
     if (onCloseMobileSidebar) onCloseMobileSidebar();
 
-    if (onOpenSettings && (type === 'settings' || (currentUser && (type === 'profile' || type === 'personalization')))) {
+    if (onOpenSettings && (type === 'settings' || (currentUser && (type === 'profile' || type === 'personalization' || type === 'about')))) {
       if (type === 'personalization') {
         onOpenSettings('personalization');
+      } else if (type === 'about') {
+        onOpenSettings('about');
       } else {
         onOpenSettings('account');
       }
@@ -312,17 +314,6 @@ export default function ChatHistorySidebar({
         >
           <Search size={16} />
           <span>Cari obrolan</span>
-        </button>
-
-        <button
-          className="sidebar-nav-item"
-          onClick={() => {
-            if (onCloseMobileSidebar) onCloseMobileSidebar();
-            setActiveModal('about');
-          }}
-        >
-          <HelpCircle size={16} />
-          <span>Tentang ZapinAI</span>
         </button>
 
         {!currentUser && (
@@ -613,6 +604,16 @@ export default function ChatHistorySidebar({
                   <div className="popover-menu-left">
                     <Settings size={16} />
                     <span>Pengaturan</span>
+                  </div>
+                </div>
+
+                <div
+                  className="popover-menu-item"
+                  onClick={() => handleMenuItemClick('about')}
+                >
+                  <div className="popover-menu-left">
+                    <HelpCircle size={16} />
+                    <span>Tentang ZapinAI</span>
                   </div>
                 </div>
 
