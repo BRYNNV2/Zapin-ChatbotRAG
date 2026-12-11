@@ -14,7 +14,9 @@ import {
   Gauge,
   Zap,
   Database,
-  Download
+  Download,
+  PanelLeft,
+  PanelLeftClose
 } from 'lucide-react';
 import AccountSettingsTab from './AccountSettingsTab';
 
@@ -55,6 +57,7 @@ export default function SettingsModal({
 }) {
   const [activeTab, setActiveTab] = useState(initialTab || 'account');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // State Ubah Kata Sandi (Tab Keamanan dan masuk)
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -79,6 +82,7 @@ export default function SettingsModal({
     if (isOpen) {
       setActiveTab(initialTab || 'account');
       setSearchQuery('');
+      setMobileNavOpen(false);
       setShowPasswordForm(false);
       setCurrentPassword('');
       setNewPassword('');
@@ -376,6 +380,11 @@ export default function SettingsModal({
     { label: 'Tutup modal / panel', keys: ['Esc'] }
   ];
 
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    setMobileNavOpen(false);
+  };
+
   return (
     <div className="settings-modal-backdrop animate-fade-in" onClick={onClose}>
       <div
@@ -385,8 +394,28 @@ export default function SettingsModal({
         aria-modal="true"
         aria-label="Pengaturan Akun"
       >
+        {mobileNavOpen && (
+          <div
+            className="settings-mobile-backdrop"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
         {/* Sidebar Kiri Modal Pengaturan */}
-        <aside className="settings-modal-sidebar">
+        <aside className={`settings-modal-sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
+          <div className="settings-sidebar-mobile-header">
+            <button
+              type="button"
+              className="settings-mobile-menu-btn"
+              onClick={() => setMobileNavOpen(false)}
+              title="Tutup menu pengaturan"
+              aria-label="Tutup menu pengaturan"
+            >
+              <PanelLeftClose size={18} />
+            </button>
+          </div>
+
           <button
             type="button"
             className="settings-modal-back-btn"
@@ -414,7 +443,7 @@ export default function SettingsModal({
                 <button
                   type="button"
                   className="settings-modal-profile-row"
-                  onClick={() => setActiveTab('account')}
+                  onClick={() => handleSelectTab('account')}
                 >
                   <div className="settings-modal-profile-avatar">
                     {currentUser.avatar_url ? (
@@ -437,7 +466,7 @@ export default function SettingsModal({
                     key={item.id}
                     type="button"
                     className={`settings-modal-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => handleSelectTab(item.id)}
                   >
                     {item.icon}
                     <span>{item.label}</span>
@@ -454,7 +483,7 @@ export default function SettingsModal({
                     key={item.id}
                     type="button"
                     className={`settings-modal-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => handleSelectTab(item.id)}
                   >
                     {item.icon}
                     <span>{item.label}</span>
@@ -471,7 +500,7 @@ export default function SettingsModal({
                     key={item.id}
                     type="button"
                     className={`settings-modal-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => handleSelectTab(item.id)}
                   >
                     {item.icon}
                     <span>{item.label}</span>
@@ -491,6 +520,27 @@ export default function SettingsModal({
 
         {/* Area Konten Kanan Modal Pengaturan */}
         <section className="settings-modal-body">
+          <div className="settings-mobile-topbar">
+            <button
+              type="button"
+              className="settings-mobile-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              title="Buka menu pengaturan"
+              aria-label="Buka menu pengaturan"
+            >
+              <PanelLeft size={18} />
+            </button>
+            <button
+              type="button"
+              className="settings-mobile-menu-btn"
+              onClick={onClose}
+              title="Tutup Pengaturan"
+              aria-label="Tutup Pengaturan"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
           <button
             type="button"
             className="settings-modal-close-btn"

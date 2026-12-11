@@ -91,7 +91,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     if (!window.google?.accounts?.id || !googleBtnContainerRef.current) return;
     try {
       googleBtnContainerRef.current.innerHTML = '';
-      const btnWidth = Math.min(320, Math.max(240, window.innerWidth - 80));
+      const parentW = googleBtnContainerRef.current?.parentElement?.clientWidth || window.innerWidth - 80;
+      const btnWidth = Math.min(360, Math.max(240, Math.floor(parentW)));
       window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
         theme: 'outline',
         size: 'large',
@@ -116,11 +117,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
             const inIframe = typeof window !== 'undefined' && window.self !== window.top;
             if (blockedPopup || inIframe) {
               setErrorMsg(
-                'Pop-up pilih akun Google terblokir di mode simulator/browser. Izinkan pop-up, gunakan tombol Google di bawah, atau coba di Chrome DevTools / tab browser langsung.'
+                'Pop-up Google diblokir browser. Tekan tombol Google di bawah atau buka di tab browser langsung.'
               );
             } else {
               setErrorMsg(
-                'Kartu pilih akun Google tidak dapat ditampilkan otomatis. Silakan tekan tombol Google di bawah atau masuk dengan email/kata sandi.'
+                'Pilih akun Google melalui tombol di bawah atau masuk dengan email/kata sandi.'
               );
             }
           }
@@ -478,18 +479,19 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
             </div>
 
             {/* Tombol Lanjutkan dengan Google */}
-            <button
-              type="button"
-              className="auth-kimi-google-btn"
-              onClick={handleGoogleLogin}
-              disabled={loading}
-              title="Masuk menggunakan akun Google Anda"
-            >
-              <GoogleIcon />
-              <span>{loading ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}</span>
-            </button>
-            {showOfficialGoogleBtn && (
+            {showOfficialGoogleBtn ? (
               <div ref={googleBtnContainerRef} className="auth-google-official-wrap" />
+            ) : (
+              <button
+                type="button"
+                className="auth-kimi-google-btn"
+                onClick={handleGoogleLogin}
+                disabled={loading}
+                title="Masuk menggunakan akun Google Anda"
+              >
+                <GoogleIcon />
+                <span>{loading ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}</span>
+              </button>
             )}
 
             {/* Link Toggle Mode */}
