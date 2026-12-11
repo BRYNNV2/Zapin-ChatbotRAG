@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, ChevronDown, LogOut, PanelLeftOpen } from 'lucide-react';
+import { requestBrowserNotificationPermission, getBrowserNotificationPermission } from '../utils/notifications';
 
 export default function SettingsPage({
   onBack,
@@ -10,7 +11,9 @@ export default function SettingsPage({
     language: 'auto',
     showCitations: true,
     enterToSend: true,
-    autoOpenSources: false
+    autoOpenSources: false,
+    notifResponseMode: 'off',
+    notifCitationToast: true
   },
   setUserPrefs,
   sidebarCollapsed = false,
@@ -164,6 +167,59 @@ export default function SettingsPage({
                     type="checkbox"
                     checked={userPrefs.autoOpenSources}
                     onChange={(e) => updatePref('autoOpenSources', e.target.checked)}
+                  />
+                  <span className="clean-toggle-slider" />
+                </label>
+              </div>
+            </div>
+          </section>
+
+          {/* Seksi 3: Notifikasi */}
+          <section className="settings-clean-section">
+            <h2 className="settings-clean-section-title">Notifikasi</h2>
+            <div className="settings-clean-card">
+              <div className="settings-clean-row">
+                <div className="settings-clean-text-col">
+                  <div className="settings-clean-item-title">Respons Jawaban AI</div>
+                  <p className="settings-clean-item-desc">
+                    Dapatkan pemberitahuan saat ZAPIN selesai menjawab, termasuk saat Anda pindah tab.
+                  </p>
+                </div>
+                <div className="settings-clean-select-wrap">
+                  <select
+                    className="settings-clean-select"
+                    value={userPrefs.notifResponseMode || 'off'}
+                    onChange={async (e) => {
+                      const val = e.target.value;
+                      updatePref('notifResponseMode', val);
+                      if ((val === 'push' || val === 'push_sound') && getBrowserNotificationPermission() === 'default') {
+                        await requestBrowserNotificationPermission();
+                      }
+                    }}
+                  >
+                    <option value="off">Nonaktif</option>
+                    <option value="push">Push</option>
+                    <option value="sound">Suara</option>
+                    <option value="push_sound">Push, Suara</option>
+                  </select>
+                  <ChevronDown size={15} className="settings-clean-select-icon" />
+                </div>
+              </div>
+
+              <div className="settings-clean-row-divider" />
+
+              <div className="settings-clean-row settings-clean-row-toggle">
+                <div className="settings-clean-text-col">
+                  <div className="settings-clean-item-title">Rujukan &amp; Sitasi Tervalidasi</div>
+                  <p className="settings-clean-item-desc">
+                    Tampilkan notifikasi ringkas saat dokumen rujukan Tari Zapin ditemukan.
+                  </p>
+                </div>
+                <label className="clean-toggle-switch" aria-label="Notifikasi rujukan tervalidasi">
+                  <input
+                    type="checkbox"
+                    checked={userPrefs.notifCitationToast !== false}
+                    onChange={(e) => updatePref('notifCitationToast', e.target.checked)}
                   />
                   <span className="clean-toggle-slider" />
                 </label>

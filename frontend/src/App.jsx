@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { PanelLeftOpen, BookOpen, SquarePen } from 'lucide-react';
+import { PanelLeftOpen, BookOpen, SquarePen, Bell, X } from 'lucide-react';
 import ChatHistorySidebar from './components/ChatHistorySidebar';
 import ChatContainer from './components/ChatContainer';
 import SourceReferenceDrawer from './components/SourceReferenceDrawer';
 import AuthModal from './components/AuthModal';
 import SettingsPage from './components/SettingsPage';
 import SettingsModal from './components/SettingsModal';
+import { playNotificationChime, sendBrowserNotification } from './utils/notifications';
 
 const getSessionsCacheKey = (userId) => `zapin_sessions_cache_${userId}`;
 
@@ -42,6 +43,151 @@ const clearSessionsCache = (userId) => {
   try {
     localStorage.removeItem(getSessionsCacheKey(userId));
   } catch {}
+};
+
+const getActiveSessionKey = (userId) => `zapin_active_session_${userId}`;
+
+const readActiveSessionId = (userId) => {
+  if (!userId) return null;
+  try {
+    return localStorage.getItem(getActiveSessionKey(userId)) || null;
+  } catch {
+    return null;
+  }
+};
+
+const writeActiveSessionId = (userId, sessionId) => {
+  if (!userId) return;
+  try {
+    if (sessionId) {
+      localStorage.setItem(getActiveSessionKey(userId), String(sessionId));
+    } else {
+      localStorage.removeItem(getActiveSessionKey(userId));
+    }
+  } catch {}
+};
+
+const clearActiveSessionId = (userId) => {
+  if (!userId) return;
+  try {
+    localStorage.removeItem(getActiveSessionKey(userId));
+  } catch {}
+};
+
+const getSessionMessagesCacheKey = (userId, sessionId) => `zapin_msgs_${userId}_${sessionId}`;
+
+const readSessionMessagesCache = (userId, sessionId) => {
+  if (!userId || !sessionId) return null;
+  try {
+    const raw = sessionStorage.getItem(getSessionMessagesCacheKey(userId, sessionId));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeSessionMessagesCache = (userId, sessionId, msgs) => {
+  if (!userId || !sessionId || !Array.isArray(msgs)) return;
+  try {
+    sessionStorage.setItem(
+      getSessionMessagesCacheKey(userId, sessionId),
+      JSON.stringify(msgs)
+    );
+  } catch {}
+};
+
+const GUEST_STATE_KEY = 'zapin_guest_state';
+
+const readGuestState = () => {
+  try {
+    const raw = sessionStorage.getItem(GUEST_STATE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        activeSessionId: parsed.activeSessionId || null
+      };
+    }
+  } catch {}
+  return { sessions: [], activeSessionId: null };
+};
+
+const writeGuestState = (sessionsList, activeId) => {
+  try {
+    sessionStorage.setItem(
+      GUEST_STATE_KEY,
+      JSON.stringify({
+        sessions: Array.isArray(sessionsList) ? sessionsList : [],
+        activeSessionId: activeId || null
+      })
+    );
+  } catch {}
+};
+
+const clearGuestState = () => {
+  try {
+    sessionStorage.removeItem(GUEST_STATE_KEY);
+  } catch {}
+};
+
+const extractLastSources = (msgList) => {
+  if (!Array.isArray(msgList) || msgList.length === 0) return [];
+  const lastWithSources = [...msgList].reverse().find(
+    (m) => Array.isArray(m?.sources) && m.sources.length > 0
+  );
+  return lastWithSources ? lastWithSources.sources : [];
+};
+
+const readBootstrapChatState = () => {
+  try {
+    const token = localStorage.getItem('zapin_token');
+    const rawUser = localStorage.getItem('zapin_user');
+    const savedUser = rawUser ? JSON.parse(rawUser) : null;
+
+    if (token && savedUser?.id) {
+      const cachedSessions = readSessionsCache(savedUser.id);
+      const savedActiveId = readActiveSessionId(savedUser.id);
+      const cachedMsgs = savedActiveId
+        ? readSessionMessagesCache(savedUser.id, savedActiveId)
+        : null;
+
+      return {
+        sessions: cachedSessions,
+        activeSessionId: savedActiveId,
+        messages: cachedMsgs || [],
+        isLoadingSession: Boolean(savedActiveId && cachedMsgs === null),
+        hasMessageCache: cachedMsgs !== null,
+        activeSources: extractLastSources(cachedMsgs)
+      };
+    }
+
+    const guestState = readGuestState();
+    const matchedGuestSession = guestState.activeSessionId
+      ? guestState.sessions.find((s) => s.id === guestState.activeSessionId)
+      : null;
+    const guestMsgs = Array.isArray(matchedGuestSession?.messages)
+      ? matchedGuestSession.messages
+      : [];
+
+    return {
+      sessions: guestState.sessions,
+      activeSessionId: guestState.activeSessionId,
+      messages: guestMsgs,
+      isLoadingSession: false,
+      hasMessageCache: false,
+      activeSources: extractLastSources(guestMsgs)
+    };
+  } catch {
+    return {
+      sessions: [],
+      activeSessionId: null,
+      messages: [],
+      isLoadingSession: false,
+      hasMessageCache: false,
+      activeSources: []
+    };
+  }
 };
 
 export default function App() {
@@ -145,22 +291,20 @@ export default function App() {
   };
 
   // Riwayat percakapan (cache instan per-user + sinkronisasi database PostgreSQL Neon)
-  const [sessions, setSessions] = useState(() => {
-    try {
-      const token = localStorage.getItem('zapin_token');
-      const rawUser = localStorage.getItem('zapin_user');
-      const savedUser = rawUser ? JSON.parse(rawUser) : null;
-      if (token && savedUser?.id) {
-        return readSessionsCache(savedUser.id);
-      }
-    } catch {}
-    return [];
-  });
-  const [activeSessionId, setActiveSessionId] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const bootstrapRef = useRef(null);
+  if (!bootstrapRef.current) {
+    bootstrapRef.current = readBootstrapChatState();
+  }
+  const [sessions, setSessions] = useState(bootstrapRef.current.sessions);
+  const [activeSessionId, setActiveSessionId] = useState(bootstrapRef.current.activeSessionId);
+  const [messages, setMessages] = useState(bootstrapRef.current.messages);
   const [isLoading, setIsLoading] = useState(false);
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
-  const sessionMessagesCacheRef = useRef({});
+  const [isLoadingSession, setIsLoadingSession] = useState(bootstrapRef.current.isLoadingSession);
+  const sessionMessagesCacheRef = useRef(
+    bootstrapRef.current.activeSessionId && bootstrapRef.current.hasMessageCache
+      ? { [bootstrapRef.current.activeSessionId]: bootstrapRef.current.messages }
+      : {}
+  );
   const selectRequestSeqRef = useRef(0);
 
   // Parameter RAG default (berjalan di belakang layar)
@@ -174,7 +318,9 @@ export default function App() {
       language: 'auto',
       showCitations: true,
       enterToSend: true,
-      autoOpenSources: false
+      autoOpenSources: false,
+      notifResponseMode: 'off',
+      notifCitationToast: true
     };
     try {
       const saved = localStorage.getItem('zapin_prefs');
@@ -216,8 +362,39 @@ export default function App() {
 
   // Drawer state (Bar Rujukan Sitasi)
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeSources, setActiveSources] = useState([]);
+  const [activeSources, setActiveSources] = useState(bootstrapRef.current.activeSources);
   const [highlightedCitationId, setHighlightedCitationId] = useState(null);
+
+  // In-app Notification Toast
+  const [appToast, setAppToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const dismissAppToast = () => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setAppToast(null);
+  };
+
+  const showAppToast = ({ type = 'info', title, message, actionLabel = null, onAction = null }) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setAppToast({ type, title, message, actionLabel, onAction });
+    toastTimerRef.current = setTimeout(() => {
+      setAppToast(null);
+      toastTimerRef.current = null;
+    }, 4200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Fetch daftar sesi dari PostgreSQL (Neon) tanpa otomatis membuka percakapan lama
   const fetchSessions = async (token = authToken, userId = currentUser?.id) => {
@@ -249,10 +426,9 @@ export default function App() {
   useEffect(() => {
     if (authToken) {
       fetchSessions(authToken, currentUser?.id);
-    } else {
-      setSessions([]);
-      setActiveSessionId(null);
-      setMessages([]);
+      if (activeSessionId && !String(activeSessionId).startsWith('guest-')) {
+        handleSelectSession(activeSessionId, authToken, sessions);
+      }
     }
   }, []);
 
@@ -262,8 +438,35 @@ export default function App() {
     }
   }, [sessions, authToken, currentUser?.id]);
 
+  useEffect(() => {
+    if (authToken && currentUser?.id) {
+      const idStr = activeSessionId ? String(activeSessionId) : '';
+      if (idStr && !idStr.startsWith('guest-')) {
+        writeActiveSessionId(currentUser.id, idStr);
+      } else if (!idStr) {
+        clearActiveSessionId(currentUser.id);
+      }
+    } else if (!authToken) {
+      writeGuestState(sessions, activeSessionId);
+    }
+  }, [sessions, activeSessionId, authToken, currentUser?.id]);
+
+  useEffect(() => {
+    if (
+      authToken &&
+      currentUser?.id &&
+      activeSessionId &&
+      !String(activeSessionId).startsWith('guest-') &&
+      !isLoadingSession
+    ) {
+      writeSessionMessagesCache(currentUser.id, activeSessionId, messages);
+    }
+  }, [messages, authToken, currentUser?.id, activeSessionId, isLoadingSession]);
+
   // Handler Auth Berhasil: muat daftar riwayat ke sidebar, tetapi tetap mulai dari percakapan baru
   const handleAuthSuccess = (user, token) => {
+    clearGuestState();
+    clearActiveSessionId(user?.id);
     setCurrentUser(user);
     setAuthToken(token);
     localStorage.setItem('zapin_user', JSON.stringify(user));
@@ -289,6 +492,8 @@ export default function App() {
       console.warn('Logout error:', err.message);
     }
     clearSessionsCache(currentUser?.id);
+    clearActiveSessionId(currentUser?.id);
+    clearGuestState();
     sessionMessagesCacheRef.current = {};
     selectRequestSeqRef.current += 1;
     setIsLoadingSession(false);
@@ -314,6 +519,8 @@ export default function App() {
 
   const handleAccountDeleted = () => {
     clearSessionsCache(currentUser?.id);
+    clearActiveSessionId(currentUser?.id);
+    clearGuestState();
     sessionMessagesCacheRef.current = {};
     selectRequestSeqRef.current += 1;
     setIsLoadingSession(false);
@@ -333,6 +540,7 @@ export default function App() {
 
   const handleClearAllSessions = () => {
     clearSessionsCache(currentUser?.id);
+    clearActiveSessionId(currentUser?.id);
     sessionMessagesCacheRef.current = {};
     selectRequestSeqRef.current += 1;
     setIsLoadingSession(false);
@@ -444,6 +652,16 @@ export default function App() {
       const res = await fetch(`http://localhost:8000/api/chat/sessions/${id}`, { headers });
       if (selectRequestSeqRef.current !== reqSeq) return;
 
+      if (res.status === 404 || res.status === 403) {
+        delete sessionMessagesCacheRef.current[id];
+        clearActiveSessionId(currentUser?.id);
+        setActiveSessionId(null);
+        setMessages([]);
+        setActiveSources([]);
+        setDrawerOpen(false);
+        return;
+      }
+
       if (res.ok) {
         const data = await res.json();
         if (selectRequestSeqRef.current !== reqSeq) return;
@@ -458,6 +676,7 @@ export default function App() {
             return { ...m, sources: safeSources };
           });
           sessionMessagesCacheRef.current[id] = parsedMessages;
+          writeSessionMessagesCache(currentUser?.id, id, parsedMessages);
           applyMessagesAndSources(parsedMessages);
           return;
         }
@@ -674,6 +893,34 @@ export default function App() {
         if (userPrefs.autoOpenSources) {
           setDrawerOpen(true);
         }
+      }
+
+      const notifMode = userPrefs.notifResponseMode || 'off';
+      if (notifMode === 'sound' || notifMode === 'push_sound') {
+        playNotificationChime();
+      }
+      if ((notifMode === 'push' || notifMode === 'push_sound') && typeof document !== 'undefined' && document.hidden) {
+        const cleanSnippet = String(data.answer || '')
+          .replace(/[*_`#>\[\]]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 100);
+        sendBrowserNotification(
+          'ZAPIN telah menjawab',
+          cleanSnippet || 'Jawaban budaya Tari Zapin Anda sudah siap.'
+        );
+      }
+      if (userPrefs.notifCitationToast !== false && data.sources && data.sources.length > 0) {
+        showAppToast({
+          type: 'success',
+          title: 'Rujukan Pakar Ditemukan',
+          message: `${data.sources.length} sumber tervalidasi mendukung jawaban ini.`,
+          actionLabel: 'Lihat',
+          onAction: () => {
+            setActiveSources(data.sources);
+            setDrawerOpen(true);
+          }
+        });
       }
 
       if (currentSessionId) {
@@ -965,6 +1212,38 @@ export default function App() {
         userPrefs={userPrefs}
         setUserPrefs={setUserPrefs}
       />
+
+      {appToast && (
+        <div className={`app-toast-banner ${appToast.type || 'info'}`} role="status" aria-live="polite">
+          <div className="app-toast-icon">
+            <Bell size={16} />
+          </div>
+          <div className="app-toast-body">
+            <div className="app-toast-title">{appToast.title}</div>
+            <div className="app-toast-message">{appToast.message}</div>
+          </div>
+          {appToast.actionLabel && appToast.onAction && (
+            <button
+              type="button"
+              className="app-toast-action"
+              onClick={() => {
+                appToast.onAction();
+                dismissAppToast();
+              }}
+            >
+              {appToast.actionLabel}
+            </button>
+          )}
+          <button
+            type="button"
+            className="app-toast-close"
+            onClick={dismissAppToast}
+            aria-label="Tutup notifikasi"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

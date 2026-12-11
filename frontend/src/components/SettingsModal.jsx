@@ -16,9 +16,16 @@ import {
   Database,
   Download,
   PanelLeft,
-  PanelLeftClose
+  PanelLeftClose,
+  Bell
 } from 'lucide-react';
 import AccountSettingsTab from './AccountSettingsTab';
+import {
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  playNotificationChime,
+  sendBrowserNotification
+} from '../utils/notifications';
 
 const getInitials = (user) => {
   if (!user) return 'U';
@@ -51,7 +58,9 @@ export default function SettingsModal({
     language: 'auto',
     showCitations: true,
     enterToSend: true,
-    autoOpenSources: false
+    autoOpenSources: false,
+    notifResponseMode: 'off',
+    notifCitationToast: true
   },
   setUserPrefs
 }) {
@@ -78,6 +87,12 @@ export default function SettingsModal({
   const [isClearingHistory, setIsClearingHistory] = useState(false);
   const [privacyFeedback, setPrivacyFeedback] = useState(null);
 
+  // State Notifikasi Browser
+  const [browserNotifPerm, setBrowserNotifPerm] = useState(() =>
+    getBrowserNotificationPermission()
+  );
+  const [notifFeedback, setNotifFeedback] = useState(null);
+
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab || 'account');
@@ -91,6 +106,8 @@ export default function SettingsModal({
       setConfirmClearHistory(false);
       setPrivacyFeedback(null);
       setUsageError('');
+      setBrowserNotifPerm(getBrowserNotificationPermission());
+      setNotifFeedback(null);
     }
   }, [isOpen, initialTab]);
 
@@ -143,6 +160,76 @@ export default function SettingsModal({
   const updatePref = (key, value) => {
     if (!setUserPrefs) return;
     setUserPrefs((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleResponseModeChange = async (mode) => {
+    updatePref('notifResponseMode', mode);
+    setNotifFeedback(null);
+
+    if (mode === 'push' || mode === 'push_sound') {
+      const currentPerm = getBrowserNotificationPermission();
+      setBrowserNotifPerm(currentPerm);
+      if (currentPerm === 'default') {
+        const res = await requestBrowserNotificationPermission();
+        setBrowserNotifPerm(res);
+        if (res === 'denied') {
+          setNotifFeedback({
+            type: 'error',
+            message:
+              'Izin notifikasi browser ditolak. Aktifkan melalui ikon gembok di address bar browser.'
+          });
+        } else if (res === 'granted') {
+          setNotifFeedback({
+            type: 'success',
+            message: 'Notifikasi Push browser berhasil diaktifkan.'
+          });
+        }
+      } else if (currentPerm === 'denied') {
+        setNotifFeedback({
+          type: 'error',
+          message:
+            'Izin notifikasi masih diblokir oleh browser. Silakan izinkan lewat pengaturan situs browser.'
+        });
+      }
+    }
+  };
+
+  const handleRequestBrowserPerm = async () => {
+    const res = await requestBrowserNotificationPermission();
+    setBrowserNotifPerm(res);
+    if (res === 'granted') {
+      setNotifFeedback({ type: 'success', message: 'Izin notifikasi browser diberikan.' });
+    } else if (res === 'denied') {
+      setNotifFeedback({
+        type: 'error',
+        message: 'Izin ditolak. Ubah izin notifikasi pada pengaturan situs browser Anda.'
+      });
+    } else if (res === 'unsupported') {
+      setNotifFeedback({
+        type: 'error',
+        message: 'Browser atau perangkat ini tidak mendukung Web Notification.'
+      });
+    }
+  };
+
+  const handleTestNotification = async () => {
+    playNotificationChime();
+    let perm = getBrowserNotificationPermission();
+    if (perm === 'default') {
+      perm = await requestBrowserNotificationPermission();
+    }
+    setBrowserNotifPerm(perm);
+
+    const sent = sendBrowserNotification(
+      'ZapinAI Cultural Assistant',
+      'Notifikasi aktif! Anda akan diberi tahu saat jawaban Tari Zapin siap.'
+    );
+    setNotifFeedback({
+      type: 'success',
+      message: sent
+        ? 'Suara & notifikasi Push browser berhasil diuji.'
+        : 'Suara notifikasi diuji. Aktifkan izin notifikasi browser bila ingin menerima pop-up Push.'
+    });
   };
 
   const handlePasswordSubmit = async (e) => {
@@ -328,6 +415,12 @@ export default function SettingsModal({
       label: 'Tampilan',
       keywords: 'tampilan tema terang gelap sistem ukuran teks font obrolan',
       icon: <Sun size={16} />
+    },
+    {
+      id: 'notifications',
+      label: 'Notifikasi',
+      keywords: 'notifikasi pemberitahuan push suara bunyi browser respons sitasi rujukan',
+      icon: <Bell size={16} />
     },
     {
       id: 'personalization',
@@ -877,6 +970,100 @@ export default function SettingsModal({
                         <option value="large">Besar</option>
                       </select>
                       <ChevronDown size={15} className="settings-clean-select-icon" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'notifications' && (
+              <div className="settings-modal-pane">
+                <h2 className="settings-modal-heading">Notifikasi</h2>
+                <p className="settings-modal-subheading">
+                  Pilih notifikasi yang ingin Anda terima dan cara menerimanya
+                </p>
+
+                {notifFeedback && (
+                  <div className={`account-feedback ${notifFeedback.type}`}>
+                    {notifFeedback.message}
+                  </div>
+                )}
+
+                <div className="settings-modal-section-label">Notifikasi ZAPIN</div>
+
+                <div className="settings-modal-detail-list">
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Respons Jawaban AI</div>
+                      <div className="settings-modal-row-desc">
+                        Dapatkan notifikasi saat ZAPIN selesai menyusun jawaban, terutama ketika Anda sedang berpindah tab browser
+                      </div>
+                    </div>
+                    <div className="notif-pill-select-wrap">
+                      <select
+                        className="notif-pill-select"
+                        value={userPrefs.notifResponseMode || 'off'}
+                        onChange={(e) => handleResponseModeChange(e.target.value)}
+                      >
+                        <option value="off">Nonaktif</option>
+                        <option value="push">Push</option>
+                        <option value="sound">Suara</option>
+                        <option value="push_sound">Push, Suara</option>
+                      </select>
+                      <ChevronDown size={14} className="settings-clean-select-icon" />
+                    </div>
+                  </div>
+
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Rujukan &amp; Sitasi Tervalidasi</div>
+                      <div className="settings-modal-row-desc">
+                        Tampilkan pemberitahuan ringkas saat dokumen rujukan pakar Tari Zapin ditemukan untuk mendukung jawaban AI
+                      </div>
+                    </div>
+                    <label className="clean-toggle-switch" aria-label="Notifikasi rujukan tervalidasi">
+                      <input
+                        type="checkbox"
+                        checked={userPrefs.notifCitationToast !== false}
+                        onChange={(e) => updatePref('notifCitationToast', e.target.checked)}
+                      />
+                      <span className="clean-toggle-slider" />
+                    </label>
+                  </div>
+
+                  <div className="settings-modal-detail-row">
+                    <div className="settings-modal-row-left">
+                      <div className="settings-modal-row-title">Notifikasi Browser</div>
+                      <div className="settings-modal-row-desc">
+                        Izin notifikasi desktop/mobile browser &amp; uji suara nada halus
+                      </div>
+                    </div>
+                    <div className="notif-action-group">
+                      <span className={`notif-perm-badge ${browserNotifPerm}`}>
+                        {browserNotifPerm === 'granted'
+                          ? 'Diizinkan'
+                          : browserNotifPerm === 'denied'
+                            ? 'Diblokir browser'
+                            : browserNotifPerm === 'unsupported'
+                              ? 'Tidak didukung'
+                              : 'Belum diizinkan'}
+                      </span>
+                      {browserNotifPerm === 'default' && (
+                        <button
+                          type="button"
+                          className="settings-action-btn"
+                          onClick={handleRequestBrowserPerm}
+                        >
+                          Izinkan
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="settings-action-btn"
+                        onClick={handleTestNotification}
+                      >
+                        Uji Notifikasi
+                      </button>
                     </div>
                   </div>
                 </div>
