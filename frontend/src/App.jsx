@@ -70,6 +70,43 @@ export default function App() {
     return () => mq.removeEventListener('change', handleViewportChange);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const isIOS =
+      /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isSimulator = window.self !== window.top;
+
+    if (isIOS) {
+      root.setAttribute('data-ios', 'true');
+    } else {
+      root.removeAttribute('data-ios');
+    }
+
+    if (isSimulator) {
+      root.setAttribute('data-mobile-simulator', 'true');
+    } else {
+      root.removeAttribute('data-mobile-simulator');
+    }
+
+    const syncViewportHeight = () => {
+      const vh = window.visualViewport?.height || window.innerHeight;
+      if (vh) {
+        root.style.setProperty('--app-height', `${vh}px`);
+      }
+    };
+
+    syncViewportHeight();
+    window.addEventListener('resize', syncViewportHeight);
+    window.visualViewport?.addEventListener('resize', syncViewportHeight);
+
+    return () => {
+      window.removeEventListener('resize', syncViewportHeight);
+      window.visualViewport?.removeEventListener('resize', syncViewportHeight);
+    };
+  }, []);
+
   // Autentikasi Pengguna
   const [currentUser, setCurrentUser] = useState(() => {
     try {
