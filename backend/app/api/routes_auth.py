@@ -6,7 +6,7 @@ import secrets
 import time
 import urllib.request
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Header, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 from google.oauth2 import id_token
@@ -14,9 +14,33 @@ from google.auth.transport import requests as google_requests
 from app.core.config import settings
 from app.db.session import get_db
 from app.db.models import User, Conversation, ChatMessage
-from app.core.security import hash_password, verify_password, generate_session_token
+from app.core.security import (
+    hash_password,
+    verify_password,
+    needs_password_rehash,
+    validate_password_strength,
+    generate_session_token,
+    hash_session_token,
+    DUMMY_PASSWORD_HASH,
+)
+from app.core.rate_limiter import (
+    get_client_ip,
+    check_rate_limit,
+    check_login_lockout,
+    record_login_failure,
+    reset_login_failures,
+    reset_login_failures_for_identifier,
+)
 from app.services.email_service import email_service
 from app.services.vector_store import vector_store
+
+def _format_wait_duration(seconds: int) -> str:
+    mins, secs = divmod(max(1, int(seconds)), 60)
+    if mins > 0 and secs > 0:
+        return f"{mins} menit {secs} detik"
+    if mins > 0:
+        return f"{mins} menit"
+    return f"{secs} detik"
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -35,13 +59,19 @@ class LoginRequest(BaseModel):
 
 class SendEmailOtpRequest(BaseModel):
     email: EmailStr
-    mode: Optional[str] = "login"  # "login" atau "register"
+    mode: Optional[str] = "login"  # "login", "register", atau "reset"
+
+class CheckEmailOtpRequest(BaseModel):
+    email: EmailStr
+    otp: str
 
 class VerifyEmailOtpRequest(BaseModel):
     email: EmailStr
-    otp: str
+    otp: Optional[str] = ""
     mode: Optional[str] = "login"
     full_name: Optional[str] = None
+    password: Optional[str] = None
+    reset_token: Optional[str] = None
 
 class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = None
@@ -83,24 +113,25 @@ def get_current_user_id_optional(
     authorization: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ) -> Optional[str]:
-    """Mengambil user_id dari Bearer token dengan cache memori TTL agar tidak memicu query DB berulang."""
+    """Mengambil user_id dari Bearer token dengan cache memori TTL & pencocokan token ter-hash."""
     if not authorization or not db:
         return None
     try:
         parts = authorization.split()
         if len(parts) == 2 and parts[0].lower() == "bearer":
             token = parts[1]
-            cached = _TOKEN_USER_ID_CACHE.get(token)
+            token_hash = hash_session_token(token)
+            cached = _TOKEN_USER_ID_CACHE.get(token_hash)
             now = time.monotonic()
             if cached:
                 uid, expires_at = cached
                 if now < expires_at:
                     return uid
-                _TOKEN_USER_ID_CACHE.pop(token, None)
+                _TOKEN_USER_ID_CACHE.pop(token_hash, None)
 
-            row = db.query(User.id).filter(User.session_token == token).first()
+            row = db.query(User.id).filter(User.session_token.in_([token_hash, token])).first()
             if row and row[0]:
-                _cache_token_user_id(token, row[0])
+                _cache_token_user_id(token_hash, row[0])
                 return row[0]
     except Exception:
         pass
@@ -110,14 +141,15 @@ def get_current_user_optional(
     authorization: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ) -> Optional[User]:
-    """Mengambil user berdasarkan header Bearer token jika disediakan."""
+    """Mengambil user berdasarkan header Bearer token (mendukung token ter-hash dan transisi token lama)."""
     if not authorization or not db:
         return None
     try:
         parts = authorization.split()
         if len(parts) == 2 and parts[0].lower() == "bearer":
             token = parts[1]
-            user = db.query(User).filter(User.session_token == token).first()
+            token_hash = hash_session_token(token)
+            user = db.query(User).filter(User.session_token.in_([token_hash, token])).first()
             return user
     except Exception:
         pass
@@ -137,10 +169,18 @@ def get_current_user(
     return user
 
 @router.post("/register", response_model=AuthResponse)
-def register(req: RegisterRequest, db: Session = Depends(get_db)):
+def register(req: RegisterRequest, db: Session = Depends(get_db), request: Request = None):
     """Mendaftar akun baru dan langsung menghasilkan token sesi."""
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("register_ip", client_ip, max_requests=10, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak percobaan pendaftaran. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
 
     clean_username = req.username.strip().lower()
     clean_email = req.email.strip().lower() if req.email else f"{clean_username}@zapin.ai"
@@ -148,8 +188,9 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
 
     if len(clean_username) < 3:
         raise HTTPException(status_code=400, detail="Username minimal 3 karakter.")
-    if len(req.password) < 6:
-        raise HTTPException(status_code=400, detail="Kata sandi minimal 6 karakter.")
+    pwd_error = validate_password_strength(req.password)
+    if pwd_error:
+        raise HTTPException(status_code=400, detail=pwd_error)
 
     # Cek duplikasi
     existing_user = db.query(User).filter(
@@ -167,8 +208,9 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         if existing_phone:
             raise HTTPException(status_code=400, detail="Nomor telepon sudah terdaftar.")
 
-    # Buat user baru
+    # Buat user baru (simpan token sesi dalam bentuk SHA-256 hash)
     token = generate_session_token()
+    token_hash = hash_session_token(token)
     new_user = User(
         username=clean_username,
         email=clean_email,
@@ -176,12 +218,12 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         full_name=req.full_name.strip() if req.full_name else clean_username,
         password_hash=hash_password(req.password),
         role=req.role or "Peneliti / Mahasiswa Budaya",
-        session_token=token
+        session_token=token_hash
     )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
-    _cache_token_user_id(token, new_user.id)
+    _cache_token_user_id(token_hash, new_user.id)
 
     return AuthResponse(
         status="success",
@@ -191,13 +233,30 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     )
 
 @router.post("/login", response_model=AuthResponse)
-def login(req: LoginRequest, db: Session = Depends(get_db)):
-    """Masuk menggunakan username, email, atau nomor telepon dan kata sandi."""
+def login(req: LoginRequest, db: Session = Depends(get_db), request: Request = None):
+    """Masuk menggunakan email atau username dengan proteksi brute-force & auto-rehash kata sandi."""
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
     clean_id = req.identifier.strip()
     clean_lower = clean_id.lower()
+    client_ip = get_client_ip(request)
+
+    allowed, retry_after = check_rate_limit("login_ip", client_ip, max_requests=30, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak permintaan login dari jaringan ini. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
+
+    lock_key = f"{client_ip}:{clean_lower}"
+    lock_remaining = check_login_lockout(lock_key)
+    if lock_remaining > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak percobaan login gagal. Coba lagi dalam {_format_wait_duration(lock_remaining)}."
+        )
+
     digits_id = "".join(filter(str.isdigit, clean_id))
 
     # Cari user berdasarkan username, email, atau nohp
@@ -212,15 +271,39 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         tail = digits_id[-8:]
         user = db.query(User).filter(User.phone.like(f"%{tail}")).first()
 
-    if not user or not verify_password(req.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Nomor telepon/email/username atau kata sandi tidak sesuai.")
+    if not user:
+        # Pertahankan waktu verifikasi konstan untuk mencegah account enumeration lewat timing
+        verify_password(req.password, DUMMY_PASSWORD_HASH)
+        locked, lock_secs = record_login_failure(lock_key)
+        if locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Terlalu banyak percobaan login gagal. Coba lagi dalam {_format_wait_duration(lock_secs)}."
+            )
+        raise HTTPException(status_code=401, detail="Email/username atau kata sandi tidak sesuai.")
 
-    # Perbarui session token
+    if not verify_password(req.password, user.password_hash):
+        locked, lock_secs = record_login_failure(lock_key)
+        if locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Terlalu banyak percobaan login gagal. Coba lagi dalam {_format_wait_duration(lock_secs)}."
+            )
+        raise HTTPException(status_code=401, detail="Email/username atau kata sandi tidak sesuai.")
+
+    reset_login_failures(lock_key)
+
+    # Upgrade hash lama (100k) ke PBKDF2 600k iterasi secara transparan saat berhasil login
+    if needs_password_rehash(user.password_hash):
+        user.password_hash = hash_password(req.password)
+
+    # Perbarui session token (simpan SHA-256 hash di DB)
     token = generate_session_token()
+    token_hash = hash_session_token(token)
     invalidate_token_cache(user_id=user.id)
-    user.session_token = token
+    user.session_token = token_hash
     db.commit()
-    _cache_token_user_id(token, user.id)
+    _cache_token_user_id(token_hash, user.id)
 
     return AuthResponse(
         status="success",
@@ -238,21 +321,30 @@ def _hash_otp(email: str, otp: str, salt: str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 @router.post("/email/send-otp")
-def send_email_otp(req: SendEmailOtpRequest, db: Session = Depends(get_db)):
-    """Mengirim kode OTP 6 digit ke email pengguna untuk daftar atau masuk."""
+def send_email_otp(req: SendEmailOtpRequest, db: Session = Depends(get_db), request: Request = None):
+    """Mengirim kode OTP 6 digit ke email pengguna untuk daftar atau atur ulang sandi."""
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("email_send_otp", client_ip, max_requests=10, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak permintaan kode OTP. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
+
     clean_email = req.email.strip().lower()
-    clean_mode = "register" if (req.mode or "").strip().lower() == "register" else "login"
+    raw_mode = (req.mode or "login").strip().lower()
+    clean_mode = raw_mode if raw_mode in ("register", "reset", "login") else "login"
 
     existing_user = db.query(User).filter(User.email == clean_email).first()
     if clean_mode == "register" and existing_user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email ini sudah terdaftar. Silakan masuk menggunakan akun tersebut."
+            detail="Email ini sudah terdaftar. Silakan masuk menggunakan email dan kata sandi Anda."
         )
-    if clean_mode == "login" and not existing_user:
+    if clean_mode in ("login", "reset") and not existing_user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Email belum terdaftar. Silakan pilih Daftar gratis terlebih dahulu."
@@ -311,12 +403,16 @@ def send_email_otp(req: SendEmailOtpRequest, db: Session = Depends(get_db)):
         "message": msg
     }
 
-@router.post("/email/verify-otp", response_model=AuthResponse)
-def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db)):
-    """Memverifikasi kode OTP 6 digit dari email lalu masuk atau mendaftarkan akun baru."""
-    if not db:
-        raise HTTPException(status_code=500, detail="Database belum terhubung.")
-
+@router.post("/email/check-otp")
+def check_email_otp(req: CheckEmailOtpRequest, request: Request = None):
+    """Memverifikasi kode OTP 6 digit terlebih dahulu sebelum menampilkan form sandi baru."""
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("email_check_otp", client_ip, max_requests=25, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak percobaan verifikasi OTP. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
     clean_email = req.email.strip().lower()
     clean_otp = re.sub(r"\D", "", req.otp or "")
     if len(clean_otp) != 6:
@@ -350,20 +446,106 @@ def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db)):
             detail="Kode OTP tidak sesuai. Periksa kembali kode 6 digit Anda."
         )
 
+    reset_token = secrets.token_hex(24)
+    record["verified"] = True
+    record["reset_token"] = reset_token
+    record["expires_at"] = max(record["expires_at"], now + 300)
+
+    return {
+        "status": "success",
+        "message": "Kode OTP terverifikasi. Silakan buat kata sandi baru.",
+        "reset_token": reset_token
+    }
+
+@router.post("/email/verify-otp", response_model=AuthResponse)
+def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db), request: Request = None):
+    """Memverifikasi kode OTP 6 digit dari email lalu masuk atau mendaftarkan akun baru."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("email_verify_otp", client_ip, max_requests=25, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak percobaan verifikasi OTP. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
+
+    clean_email = req.email.strip().lower()
+    record = _EMAIL_OTP_STORE.get(clean_email)
+    now = time.monotonic()
+    if not record or now > record["expires_at"]:
+        _EMAIL_OTP_STORE.pop(clean_email, None)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang kode."
+        )
+
+    using_reset_token = bool(
+        req.reset_token
+        and record.get("verified")
+        and record.get("reset_token")
+        and hmac.compare_digest(record.get("reset_token", ""), req.reset_token)
+    )
+
+    if not using_reset_token:
+        clean_otp = re.sub(r"\D", "", req.otp or "")
+        if len(clean_otp) != 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kode OTP harus terdiri dari 6 digit angka."
+            )
+
+        if record["attempts"] >= _OTP_MAX_ATTEMPTS:
+            _EMAIL_OTP_STORE.pop(clean_email, None)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Terlalu banyak percobaan salah. Silakan kirim ulang kode OTP baru."
+            )
+
+        expected_hash = record["otp_hash"]
+        actual_hash = _hash_otp(clean_email, clean_otp, record["salt"])
+        if not hmac.compare_digest(expected_hash, actual_hash):
+            record["attempts"] += 1
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kode OTP tidak sesuai. Periksa kembali kode 6 digit Anda."
+            )
+
+    clean_mode = (req.mode or record.get("mode") or "login").strip().lower()
+    if clean_mode not in ("register", "reset", "login"):
+        clean_mode = "login"
+
+    if clean_mode in ("register", "reset") or (req.password is not None and req.password != ""):
+        pwd_error = validate_password_strength(req.password or "")
+        if pwd_error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=pwd_error
+            )
+
     _EMAIL_OTP_STORE.pop(clean_email, None)
 
     user = db.query(User).filter(User.email == clean_email).first()
     token = generate_session_token()
+    token_hash = hash_session_token(token)
 
     if user:
         invalidate_token_cache(user_id=user.id)
-        user.session_token = token
+        if clean_mode == "reset" and req.password:
+            user.password_hash = hash_password(req.password)
+            reset_login_failures_for_identifier(clean_email)
+            reset_login_failures_for_identifier(user.username)
+            success_msg = "Kata sandi berhasil diperbarui. Anda sudah masuk."
+        else:
+            success_msg = "Berhasil masuk dengan OTP email."
+        user.session_token = token_hash
         db.commit()
         db.refresh(user)
-        _cache_token_user_id(token, user.id)
+        _cache_token_user_id(token_hash, user.id)
         return AuthResponse(
             status="success",
-            message="Berhasil masuk dengan OTP email.",
+            message=success_msg,
             token=token,
             user=user.to_dict()
         )
@@ -377,18 +559,19 @@ def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db)):
         candidate_uname = f"{base_uname[:30]}_{secrets.randbelow(9000) + 1000}"
 
     resolved_name = (req.full_name or "").strip() or clean_email.split("@")[0]
+    raw_pwd = req.password if (req.password and len(req.password) >= 8) else secrets.token_urlsafe(24)
     new_user = User(
         username=candidate_uname,
         email=clean_email,
         full_name=resolved_name,
-        password_hash=hash_password(secrets.token_urlsafe(24)),
+        password_hash=hash_password(raw_pwd),
         role="Peneliti / Mahasiswa Budaya",
-        session_token=token
+        session_token=token_hash
     )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
-    _cache_token_user_id(token, new_user.id)
+    _cache_token_user_id(token_hash, new_user.id)
 
     return AuthResponse(
         status="success",
@@ -398,10 +581,18 @@ def verify_email_otp(req: VerifyEmailOtpRequest, db: Session = Depends(get_db)):
     )
 
 @router.post("/google", response_model=AuthResponse)
-def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
-    """Autentikasi menggunakan akun Google (Login / Auto-Register)."""
+def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db), request: Request = None):
+    """Autentikasi menggunakan akun Google (verifikasi audience, email_verified, dan rate limit)."""
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("google_auth_ip", client_ip, max_requests=20, window_seconds=900)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak percobaan login Google. Coba lagi dalam {_format_wait_duration(retry_after)}."
+        )
 
     user_info = None
 
@@ -413,6 +604,8 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
                 google_requests.Request(),
                 settings.GOOGLE_CLIENT_ID
             )
+            if idinfo.get("email_verified") is not True:
+                raise ValueError("Email akun Google belum terverifikasi.")
             user_info = {
                 "email": idinfo.get("email"),
                 "name": idinfo.get("name"),
@@ -425,12 +618,32 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
                 detail=f"Token Google tidak valid: {str(e)}"
             )
     elif req.access_token:
-        # Fallback jika frontend menggunakan token client
+        # Validasi audience access_token dulu agar token dari aplikasi lain tidak bisa dipakai di sini
         try:
-            req_url = f"https://www.googleapis.com/oauth2/v3/userinfo?access_token={req.access_token}"
-            with urllib.request.urlopen(req_url, timeout=10) as response:
+            tokeninfo_req = urllib.request.Request(
+                "https://oauth2.googleapis.com/tokeninfo",
+                headers={"Authorization": f"Bearer {req.access_token}"}
+            )
+            with urllib.request.urlopen(tokeninfo_req, timeout=10) as ti_resp:
+                if ti_resp.status != 200:
+                    raise ValueError("Token Google tidak valid.")
+                ti_data = json.loads(ti_resp.read().decode())
+                aud_match = (
+                    ti_data.get("aud") == settings.GOOGLE_CLIENT_ID
+                    or ti_data.get("azp") == settings.GOOGLE_CLIENT_ID
+                )
+                if not aud_match:
+                    raise ValueError("Audience token Google tidak sesuai dengan aplikasi ini.")
+
+            userinfo_req = urllib.request.Request(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {req.access_token}"}
+            )
+            with urllib.request.urlopen(userinfo_req, timeout=10) as response:
                 if response.status == 200:
                     data = json.loads(response.read().decode())
+                    if data.get("email_verified") is not True:
+                        raise ValueError("Email akun Google belum terverifikasi.")
                     user_info = {
                         "email": data.get("email"),
                         "name": data.get("name"),
@@ -461,17 +674,18 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == clean_email).first()
 
     if user:
-        # User sudah ada -> login & update session token
+        # User sudah ada -> login & update session token (simpan SHA-256 hash)
         token = generate_session_token()
+        token_hash = hash_session_token(token)
         invalidate_token_cache(user_id=user.id)
-        user.session_token = token
+        user.session_token = token_hash
         if not user.full_name and full_name:
             user.full_name = full_name
         if not user.avatar_url and user_info.get("picture"):
             user.avatar_url = user_info["picture"]
         db.commit()
         db.refresh(user)
-        _cache_token_user_id(token, user.id)
+        _cache_token_user_id(token_hash, user.id)
         return AuthResponse(
             status="success",
             message="Berhasil masuk dengan akun Google.",
@@ -491,6 +705,7 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
             clean_username = f"{clean_username[:20]}_{secrets.token_hex(2)}"
 
         token = generate_session_token()
+        token_hash = hash_session_token(token)
         random_pw = secrets.token_urlsafe(32)
         new_user = User(
             username=clean_username,
@@ -499,12 +714,12 @@ def google_auth(req: GoogleAuthRequest, db: Session = Depends(get_db)):
             avatar_url=user_info.get("picture"),
             password_hash=hash_password(random_pw),
             role="Peneliti / Mahasiswa Budaya",
-            session_token=token
+            session_token=token_hash
         )
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
-        _cache_token_user_id(token, new_user.id)
+        _cache_token_user_id(token_hash, new_user.id)
 
         return AuthResponse(
             status="success",
@@ -630,8 +845,9 @@ def change_password(
     if not verify_password(req.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="Kata sandi saat ini tidak sesuai.")
 
-    if len(req.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Kata sandi baru minimal 6 karakter.")
+    pwd_error = validate_password_strength(req.new_password)
+    if pwd_error:
+        raise HTTPException(status_code=400, detail=pwd_error)
 
     current_user.password_hash = hash_password(req.new_password)
     db.commit()

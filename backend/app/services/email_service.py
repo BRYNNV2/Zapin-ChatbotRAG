@@ -48,7 +48,11 @@ class EmailService:
             )
             return False, "dev_console"
 
-        action_label = "pendaftaran akun baru" if mode == "register" else "masuk ke akun"
+        mode_labels = {
+            "register": "pendaftaran akun baru",
+            "reset": "mengatur ulang kata sandi akun",
+        }
+        action_label = mode_labels.get((mode or "").strip().lower(), "masuk ke akun")
         subject = f"{otp_code} adalah kode verifikasi ZapinAI Anda"
 
         plain_body = (

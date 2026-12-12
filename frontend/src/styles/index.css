@@ -2514,6 +2514,87 @@ iframe[src*="accounts.google.com/gsi"] {
   margin-top: -2px;
 }
 
+.auth-forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.password-strength-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 2px 0 2px;
+}
+
+.password-strength-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.password-strength-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 9999px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.password-strength-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.password-strength-fill.weak {
+  background: #ef4444;
+}
+
+.password-strength-fill.medium {
+  background: #f59e0b;
+}
+
+.password-strength-fill.strong {
+  background: #10b981;
+}
+
+.password-strength-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  min-width: 46px;
+  text-align: right;
+}
+
+.password-strength-label.weak {
+  color: #dc2626;
+}
+
+.password-strength-label.medium {
+  color: #d97706;
+}
+
+.password-strength-label.strong {
+  color: #059669;
+}
+
+.password-req-chips {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.password-req-chip {
+  font-size: 0.72rem;
+  color: #6b7280;
+}
+
+.password-req-chip.met {
+  color: #059669;
+  font-weight: 500;
+}
+
 .auth-otp-countdown {
   font-size: 0.76rem;
   color: #6b7280;
@@ -3801,6 +3882,19 @@ iframe[src*="accounts.google.com/gsi"] {
 
 [data-theme="dark"] .auth-otp-change-btn {
   color: #ffffff;
+}
+
+[data-theme="dark"] .password-strength-bar {
+  background: #333333;
+}
+
+[data-theme="dark"] .password-req-chip {
+  color: #a3a3a3;
+}
+
+[data-theme="dark"] .password-req-chip.met,
+[data-theme="dark"] .password-strength-label.strong {
+  color: #34d399;
 }
 
 [data-theme="dark"] .auth-kimi-art-panel {

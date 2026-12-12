@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     
     # Google OAuth2
     GOOGLE_CLIENT_ID: str = "958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com"
+    ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
 
     # Email SMTP Settings (pengiriman OTP Gmail / SMTP)
     SMTP_HOST: str = "smtp.gmail.com"

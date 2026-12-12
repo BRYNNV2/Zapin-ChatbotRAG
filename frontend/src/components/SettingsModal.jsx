@@ -241,8 +241,15 @@ export default function SettingsModal({
       setSecurityFeedback({ type: 'error', message: 'Semua kolom kata sandi wajib diisi.' });
       return;
     }
-    if (newPassword.length < 6) {
-      setSecurityFeedback({ type: 'error', message: 'Kata sandi baru minimal 6 karakter.' });
+    if (newPassword.length < 8) {
+      setSecurityFeedback({ type: 'error', message: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    if (!/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setSecurityFeedback({
+        type: 'error',
+        message: 'Kata sandi baru wajib mengandung kombinasi huruf dan angka.'
+      });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -732,7 +739,7 @@ export default function SettingsModal({
                         <input
                           type="password"
                           className="settings-password-input"
-                          placeholder="Kata sandi baru (minimal 6 karakter)"
+                          placeholder="Minimal 8 karakter (huruf & angka)"
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
                           disabled={isUpdatingPassword}

@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.api.routes_chat import router as chat_router
@@ -48,14 +48,36 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Konfigurasi CORS agar frontend React dapat berkomunikasi dengan lancar
+# Konfigurasi CORS eksplisit agar frontend React dapat berkomunikasi dengan aman
+allowed_origins = [
+    origin.strip()
+    for origin in (settings.ALLOWED_ORIGINS or "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "geolocation=(), microphone=(), camera=()"
+    )
+    if request.url.path.startswith(f"{settings.API_V1_STR}/auth"):
+        response.headers.setdefault("Cache-Control", "no-store, no-cache, must-revalidate")
+        response.headers.setdefault("Pragma", "no-cache")
+    return response
 
 # Daftarkan Router
 app.include_router(chat_router, prefix=settings.API_V1_STR)

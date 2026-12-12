@@ -1,8 +1,34 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Check, Sparkles, Mail, User } from 'lucide-react';
+import { X, Check, Sparkles, Mail, User, Lock, Eye, EyeOff } from 'lucide-react';
 import zapinDancerArt from '../assets/zapin_login_dancer.png';
 
 const GOOGLE_CLIENT_ID = '958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com';
+
+const evaluatePasswordStrength = (pwd) => {
+  const val = pwd || '';
+  const hasMinLen = val.length >= 8;
+  const hasLetter = /[A-Za-z]/.test(val);
+  const hasDigit = /[0-9]/.test(val);
+  const passedCount = [hasMinLen, hasLetter && hasDigit, val.length >= 12].filter(Boolean).length;
+  let label = 'Lemah';
+  let level = 'weak';
+  if (hasMinLen && hasLetter && hasDigit && val.length >= 12) {
+    label = 'Kuat';
+    level = 'strong';
+  } else if (hasMinLen && hasLetter && hasDigit) {
+    label = 'Sedang';
+    level = 'medium';
+  }
+  return {
+    score: passedCount,
+    label,
+    level,
+    hasMinLen,
+    hasLetter,
+    hasDigit,
+    isValid: hasMinLen && hasLetter && hasDigit
+  };
+};
 
 const GoogleIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
@@ -26,13 +52,17 @@ const GoogleIcon = () => (
 );
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode = 'login' }) {
-  const [isRegister, setIsRegister] = useState(initialMode === 'register');
+  const [authView, setAuthView] = useState(initialMode === 'register' ? 'register' : 'login');
 
   useEffect(() => {
     if (isOpen) {
-      setIsRegister(initialMode === 'register');
+      setAuthView(initialMode === 'register' ? 'register' : 'login');
       setOtpStep('email');
       setOtpCode('');
+      setPassword('');
+      setConfirmPassword('');
+      setResetToken('');
+      setShowPassword(false);
       setOtpInfoMsg('');
       setResendCooldown(0);
       setErrorMsg('');
@@ -42,8 +72,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
-  const [otpStep, setOtpStep] = useState('email'); // 'email' | 'verify'
+  const [otpStep, setOtpStep] = useState('email'); // 'email' | 'verify' | 'new_password'
   const [resendCooldown, setResendCooldown] = useState(0);
   const [otpInfoMsg, setOtpInfoMsg] = useState('');
   const [agreed, setAgreed] = useState(true);
@@ -252,6 +286,58 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
   }, [isOpen, showOfficialGoogleBtn]);
 
   const isValidEmail = (val) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((val || '').trim());
+  const pwdStrength = evaluatePasswordStrength(password);
+
+  const switchView = (nextView) => {
+    setAuthView(nextView);
+    setOtpStep('email');
+    setOtpCode('');
+    setPassword('');
+    setConfirmPassword('');
+    setResetToken('');
+    setShowPassword(false);
+    setOtpInfoMsg('');
+    setErrorMsg('');
+  };
+
+  const handlePasswordLogin = async (e) => {
+    if (e) e.preventDefault();
+    if (!agreed) {
+      setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
+      return;
+    }
+    const cleanId = email.trim();
+    if (!cleanId || !password) {
+      setErrorMsg('Silakan isi email/username dan kata sandi.');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: cleanId,
+          password
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Email/username atau kata sandi tidak sesuai.');
+      }
+
+      onAuthSuccess(data.user, data.token);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSendOtp = async (e) => {
     if (e) e.preventDefault();
@@ -264,9 +350,15 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
       setErrorMsg('Masukkan alamat Email / Gmail yang valid.');
       return;
     }
+    if (authView === 'register' && !pwdStrength.isValid) {
+      setErrorMsg('Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg('');
+
+    const otpMode = authView === 'reset' ? 'reset' : 'register';
 
     try {
       const res = await fetch('http://localhost:8000/api/auth/email/send-otp', {
@@ -274,7 +366,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: cleanEmail,
-          mode: isRegister ? 'register' : 'login'
+          mode: otpMode
         })
       });
 
@@ -296,7 +388,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     }
   };
 
-  const handleVerifyOtp = async (e) => {
+  const handleCheckResetOtp = async (e) => {
     if (e) e.preventDefault();
     if (!agreed) {
       setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
@@ -311,14 +403,110 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
+      const res = await fetch('http://localhost:8000/api/auth/email/check-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otpCode.trim()
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Kode OTP tidak sesuai.');
+      }
+
+      setResetToken(data.reset_token || '');
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setOtpInfoMsg(
+        data.message || `Email ${email.trim()} terverifikasi. Silakan buat kata sandi baru.`
+      );
+      setOtpStep('new_password');
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompleteResetPassword = async (e) => {
+    if (e) e.preventDefault();
+    if (!agreed) {
+      setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
+      return;
+    }
+    if (!pwdStrength.isValid) {
+      setErrorMsg('Kata sandi baru minimal 8 karakter dan wajib mengandung huruf serta angka.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
       const res = await fetch('http://localhost:8000/api/auth/email/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim(),
           otp: otpCode.trim(),
-          mode: isRegister ? 'register' : 'login',
-          full_name: isRegister ? fullName.trim() : undefined
+          reset_token: resetToken,
+          mode: 'reset',
+          password
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Gagal menyimpan kata sandi baru.');
+      }
+
+      onAuthSuccess(data.user, data.token);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    if (e) e.preventDefault();
+    if (!agreed) {
+      setErrorMsg('Harap setujui Perjanjian Layanan dan Kebijakan Privasi terlebih dahulu.');
+      return;
+    }
+    if (otpCode.trim().length !== 6) {
+      setErrorMsg('Masukkan 6 digit kode OTP dari email Anda.');
+      return;
+    }
+    if (!pwdStrength.isValid) {
+      setErrorMsg('Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka.');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+
+    const otpMode = authView === 'reset' ? 'reset' : 'register';
+
+    try {
+      const res = await fetch('http://localhost:8000/api/auth/email/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otpCode.trim(),
+          mode: otpMode,
+          full_name: otpMode === 'register' ? fullName.trim() : undefined,
+          password
         })
       });
 
@@ -375,7 +563,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
             <h1 className="auth-kimi-title">ZAPIN</h1>
           </div>
           <p className="auth-kimi-subtitle">
-            {isRegister ? 'Daftar dengan Email OTP atau Google' : 'Masuk dengan Email OTP atau Google'}
+            {authView === 'register'
+              ? 'Daftar dengan Email, Kata Sandi & OTP'
+              : authView === 'reset'
+                ? 'Atur ulang kata sandi melalui Email OTP'
+                : 'Masuk dengan Email & Kata Sandi atau Google'}
           </p>
 
           {/* Alert Error / Toast Pesan */}
@@ -392,18 +584,99 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
           )}
 
           <form
-            onSubmit={otpStep === 'verify' ? handleVerifyOtp : handleSendOtp}
+            onSubmit={
+              authView === 'login'
+                ? handlePasswordLogin
+                : authView === 'reset' && otpStep === 'new_password'
+                  ? handleCompleteResetPassword
+                  : otpStep === 'verify'
+                    ? authView === 'reset'
+                      ? handleCheckResetOtp
+                      : handleVerifyOtp
+                    : handleSendOtp
+            }
             className="auth-kimi-form"
           >
-            {otpStep === 'email' ? (
+            {authView === 'login' && (
               <>
-                {/* Input Email / Gmail */}
+                <div className="auth-kimi-input-box">
+                  <Mail size={16} className="auth-input-icon" />
+                  <input
+                    type="text"
+                    className="auth-kimi-input-field"
+                    placeholder="Masukkan Email atau Username"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    autoComplete="username"
+                    autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
+                  />
+                </div>
+
+                <div className="auth-kimi-input-box">
+                  <Lock size={16} className="auth-input-icon" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="auth-kimi-input-field"
+                    placeholder="Kata Sandi"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    className="auth-kimi-eye-btn"
+                    onClick={() => setShowPassword(!showPassword)}
+                    title={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+
+                <div className="auth-forgot-row">
+                  <button
+                    type="button"
+                    className="auth-kimi-text-link"
+                    onClick={() => switchView('reset')}
+                  >
+                    Lupa kata sandi?
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  className={`auth-kimi-submit-btn ${email.trim() && password.length >= 1 ? 'active' : ''}`}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                      <Sparkles size={16} className="animate-spin-slow" />
+                      Memproses...
+                    </span>
+                  ) : (
+                    'Masuk'
+                  )}
+                </button>
+              </>
+            )}
+
+            {authView !== 'login' && otpStep === 'email' && (
+              <>
                 <div className="auth-kimi-input-box">
                   <Mail size={16} className="auth-input-icon" />
                   <input
                     type="email"
                     className="auth-kimi-input-field"
-                    placeholder="Masukkan alamat Email / Gmail"
+                    placeholder={
+                      authView === 'reset'
+                        ? 'Masukkan Email akun terdaftar'
+                        : 'Masukkan alamat Email / Gmail'
+                    }
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
@@ -414,24 +687,85 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                   />
                 </div>
 
-                {/* Input Nama Lengkap saat Daftar */}
-                {isRegister && (
-                  <div className="auth-kimi-input-box">
-                    <User size={16} className="auth-input-icon" />
-                    <input
-                      type="text"
-                      className="auth-kimi-input-field"
-                      placeholder="Nama Lengkap Anda (opsional)"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      autoComplete="name"
-                    />
-                  </div>
+                {authView === 'register' && (
+                  <>
+                    <div className="auth-kimi-input-box">
+                      <User size={16} className="auth-input-icon" />
+                      <input
+                        type="text"
+                        className="auth-kimi-input-field"
+                        placeholder="Nama Lengkap Anda (opsional)"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        autoComplete="name"
+                      />
+                    </div>
+
+                    <div className="auth-kimi-input-box">
+                      <Lock size={16} className="auth-input-icon" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        className="auth-kimi-input-field"
+                        placeholder="Buat Kata Sandi (min. 8 karakter, huruf & angka)"
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          setErrorMsg('');
+                        }}
+                        autoComplete="new-password"
+                      />
+                      <button
+                        type="button"
+                        className="auth-kimi-eye-btn"
+                        onClick={() => setShowPassword(!showPassword)}
+                        title={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+
+                    {password.length > 0 && (
+                      <div className="password-strength-wrap">
+                        <div className="password-strength-top">
+                          <div className="password-strength-bar">
+                            <div
+                              className={`password-strength-fill ${pwdStrength.level}`}
+                              style={{
+                                width:
+                                  pwdStrength.level === 'strong'
+                                    ? '100%'
+                                    : pwdStrength.level === 'medium'
+                                      ? '66%'
+                                      : '33%'
+                              }}
+                            />
+                          </div>
+                          <span className={`password-strength-label ${pwdStrength.level}`}>
+                            {pwdStrength.label}
+                          </span>
+                        </div>
+                        <div className="password-req-chips">
+                          <span className={`password-req-chip ${pwdStrength.hasMinLen ? 'met' : ''}`}>
+                            {pwdStrength.hasMinLen ? '✓' : '•'} 8+ karakter
+                          </span>
+                          <span
+                            className={`password-req-chip ${
+                              pwdStrength.hasLetter && pwdStrength.hasDigit ? 'met' : ''
+                            }`}
+                          >
+                            {pwdStrength.hasLetter && pwdStrength.hasDigit ? '✓' : '•'} Huruf &amp; angka
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <button
                   type="submit"
-                  className={`auth-kimi-submit-btn ${isValidEmail(email) ? 'active' : ''}`}
+                  className={`auth-kimi-submit-btn ${
+                    isValidEmail(email) && (authView === 'reset' || pwdStrength.isValid) ? 'active' : ''
+                  }`}
                   disabled={loading}
                 >
                   {loading ? (
@@ -444,7 +778,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                   )}
                 </button>
               </>
-            ) : (
+            )}
+
+            {authView !== 'login' && otpStep === 'verify' && (
               <>
                 <div className="auth-otp-info-banner">
                   <div className="auth-otp-info-text">
@@ -456,10 +792,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                     onClick={() => {
                       setOtpStep('email');
                       setOtpCode('');
+                      setResetToken('');
                       setErrorMsg('');
                     }}
                   >
-                    Ubah email
+                    {authView === 'register' ? 'Ubah data' : 'Ubah email'}
                   </button>
                 </div>
 
@@ -482,7 +819,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
 
                 <button
                   type="submit"
-                  className={`auth-kimi-submit-btn ${otpCode.length === 6 ? 'active' : ''}`}
+                  className={`auth-kimi-submit-btn ${
+                    otpCode.length === 6 && (authView === 'reset' || pwdStrength.isValid) ? 'active' : ''
+                  }`}
                   disabled={loading}
                 >
                   {loading ? (
@@ -490,10 +829,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                       <Sparkles size={16} className="animate-spin-slow" />
                       Memverifikasi...
                     </span>
-                  ) : isRegister ? (
-                    'Verifikasi & Daftar'
+                  ) : authView === 'reset' ? (
+                    'Verifikasi OTP'
                   ) : (
-                    'Verifikasi & Masuk'
+                    'Verifikasi & Daftar'
                   )}
                 </button>
 
@@ -513,6 +852,107 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
                     </button>
                   )}
                 </div>
+              </>
+            )}
+
+            {authView === 'reset' && otpStep === 'new_password' && (
+              <>
+                <div className="auth-otp-info-banner">
+                  <div className="auth-otp-info-text">
+                    {otpInfoMsg || `Email ${email.trim()} terverifikasi.`}
+                  </div>
+                </div>
+
+                <div className="auth-kimi-input-box">
+                  <Lock size={16} className="auth-input-icon" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="auth-kimi-input-field"
+                    placeholder="Kata Sandi Baru (min. 8 karakter, huruf & angka)"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    autoComplete="new-password"
+                    autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
+                  />
+                  <button
+                    type="button"
+                    className="auth-kimi-eye-btn"
+                    onClick={() => setShowPassword(!showPassword)}
+                    title={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+
+                {password.length > 0 && (
+                  <div className="password-strength-wrap">
+                    <div className="password-strength-top">
+                      <div className="password-strength-bar">
+                        <div
+                          className={`password-strength-fill ${pwdStrength.level}`}
+                          style={{
+                            width:
+                              pwdStrength.level === 'strong'
+                                ? '100%'
+                                : pwdStrength.level === 'medium'
+                                  ? '66%'
+                                  : '33%'
+                          }}
+                        />
+                      </div>
+                      <span className={`password-strength-label ${pwdStrength.level}`}>
+                        {pwdStrength.label}
+                      </span>
+                    </div>
+                    <div className="password-req-chips">
+                      <span className={`password-req-chip ${pwdStrength.hasMinLen ? 'met' : ''}`}>
+                        {pwdStrength.hasMinLen ? '✓' : '•'} 8+ karakter
+                      </span>
+                      <span
+                        className={`password-req-chip ${
+                          pwdStrength.hasLetter && pwdStrength.hasDigit ? 'met' : ''
+                        }`}
+                      >
+                        {pwdStrength.hasLetter && pwdStrength.hasDigit ? '✓' : '•'} Huruf &amp; angka
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="auth-kimi-input-box">
+                  <Lock size={16} className="auth-input-icon" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="auth-kimi-input-field"
+                    placeholder="Konfirmasi Kata Sandi Baru"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    autoComplete="new-password"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className={`auth-kimi-submit-btn ${
+                    pwdStrength.isValid && password === confirmPassword ? 'active' : ''
+                  }`}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                      <Sparkles size={16} className="animate-spin-slow" />
+                      Menyimpan...
+                    </span>
+                  ) : (
+                    'Simpan Sandi & Masuk'
+                  )}
+                </button>
               </>
             )}
 
@@ -544,15 +984,13 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
               <button
                 type="button"
                 className="auth-kimi-text-link"
-                onClick={() => {
-                  setIsRegister(!isRegister);
-                  setOtpStep('email');
-                  setOtpCode('');
-                  setOtpInfoMsg('');
-                  setErrorMsg('');
-                }}
+                onClick={() => switchView(authView === 'login' ? 'register' : 'login')}
               >
-                {isRegister ? 'Sudah memiliki akun? Masuk di sini' : 'Belum punya akun? Daftar gratis'}
+                {authView === 'register'
+                  ? 'Sudah memiliki akun? Masuk di sini'
+                  : authView === 'reset'
+                    ? 'Kembali ke halaman Masuk'
+                    : 'Belum punya akun? Daftar gratis'}
               </button>
             </div>
 
