@@ -1,14 +1,41 @@
-import shutil
+import hmac
+import re
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, Header, UploadFile, File, Form, HTTPException, status
 from app.core.config import settings
+from app.db.models import User
+from app.api.routes_auth import get_current_user_optional
 from app.services.document_loader import document_loader
 from app.services.chunking_service import chunking_service
 from app.services.embedding_service import embedding_service
 from app.services.vector_store import vector_store
 
 router = APIRouter(prefix="/dataset", tags=["Dataset & Ingestion"])
+
+
+def require_dataset_admin(
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Melindungi endpoint mutasi dataset menggunakan X-Admin-Key atau akun admin."""
+    configured_key = (settings.ADMIN_API_KEY or "").strip()
+    if configured_key and x_admin_key and hmac.compare_digest(x_admin_key.strip(), configured_key):
+        return {"auth_type": "admin_key"}
+
+    if current_user and "admin" in (current_user.role or "").lower():
+        return {"auth_type": "admin_user", "user_id": current_user.id}
+
+    if not x_admin_key and not current_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autentikasi admin diperlukan untuk mengelola dataset pengetahuan."
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Akses ditolak. Hanya administrator dataset yang dapat melakukan tindakan ini."
+    )
 
 @router.get("/documents")
 async def get_indexed_documents():
@@ -24,13 +51,22 @@ async def get_indexed_documents():
 async def upload_document(
     file: UploadFile = File(...),
     validator_name: Optional[str] = Form(None),
-    category: Optional[str] = Form("Umum Budaya Zapin")
+    category: Optional[str] = Form("Umum Budaya Zapin"),
+    _admin: dict = Depends(require_dataset_admin),
 ):
     """Mengunggah file (PDF, DOCX, TXT) dokumen Zapin, mengekstrak teks,
     memecah menjadi chunk semantik, menghasilkan embedding Sentence-BERT, dan menyimpannya di Vector DB.
     """
+    raw_name = Path(file.filename or "").name
+    if not raw_name or raw_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Nama file tidak valid.")
+
+    safe_name = re.sub(r"[^A-Za-z0-9._\-\s]", "_", raw_name).strip()
+    if not safe_name or safe_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Nama file tidak valid.")
+
     allowed_exts = [".pdf", ".docx", ".doc", ".txt", ".md"]
-    file_ext = Path(file.filename).suffix.lower()
+    file_ext = Path(safe_name).suffix.lower()
 
     if file_ext not in allowed_exts:
         raise HTTPException(
@@ -38,15 +74,38 @@ async def upload_document(
             detail=f"Format file '{file_ext}' tidak didukung. Harap unggah format {', '.join(allowed_exts)}."
         )
 
-    # Simpan file ke folder raw_documents
-    settings.RAW_DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    saved_file_path = settings.RAW_DOCS_DIR / file.filename
+    # Simpan file ke folder raw_documents dengan verifikasi batas direktori & ukuran maksimum
+    raw_dir = settings.RAW_DOCS_DIR.resolve()
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    saved_file_path = (raw_dir / safe_name).resolve()
+    if saved_file_path.parent != raw_dir:
+        raise HTTPException(status_code=400, detail="Nama file tidak valid.")
 
+    max_bytes = max(1, int(settings.MAX_UPLOAD_SIZE_MB)) * 1024 * 1024
+    total_bytes = 0
     try:
         with open(saved_file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"Ukuran file melebihi batas maksimum {settings.MAX_UPLOAD_SIZE_MB} MB."
+                    )
+                buffer.write(chunk)
+    except HTTPException:
+        saved_file_path.unlink(missing_ok=True)
+        raise
     except Exception as e:
+        saved_file_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Gagal menyimpan file: {e}")
+
+    if total_bytes == 0:
+        saved_file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="File kosong tidak dapat diproses.")
 
     # 1. Ekstraksi dokumen per halaman
     try:
@@ -68,20 +127,23 @@ async def upload_document(
     chunk_texts = [c["text"] for c in chunks]
     embeddings = embedding_service.encode_texts(chunk_texts)
 
-    # 4. Simpan ke Vector Store
-    vector_store.add_documents(chunks, embeddings)
+    # 4. Simpan ke Vector Store (replace dokumen lama jika file bernama sama diunggah ulang)
+    stats = vector_store.add_documents(chunks, embeddings, replace_document=safe_name)
 
     return {
         "status": "success",
-        "message": f"Dokumen '{file.filename}' berhasil diindeks ke pangkalan data pengetahuan Zapin.",
-        "file_name": file.filename,
+        "message": f"Dokumen '{safe_name}' berhasil diindeks ke pangkalan data pengetahuan Zapin.",
+        "file_name": safe_name,
         "total_pages": len(pages),
         "total_chunks_created": len(chunks),
+        "replaced_chunks": stats["replaced"],
+        "skipped_duplicates": stats["skipped_duplicates"],
+        "total_chunks_in_store": stats["total_chunks"],
         "validator": validator
     }
 
 @router.post("/seed_starter")
-async def seed_starter_zapin_knowledge():
+async def seed_starter_zapin_knowledge(_admin: dict = Depends(require_dataset_admin)):
     """Mengisi pangkalan data awal dengan materi referensi Budaya Zapin yang tervalidasi pakar."""
     sample_data = [
         {
@@ -169,16 +231,29 @@ async def seed_starter_zapin_knowledge():
 
     chunk_texts = [c["text"] for c in chunks]
     embeddings = embedding_service.encode_texts(chunk_texts)
-    vector_store.add_documents(chunks, embeddings)
+    stats = vector_store.add_documents(chunks, embeddings)
 
     return {
         "status": "success",
-        "message": f"Berhasil memasukkan {len(chunks)} modul pengetahuan dasar Budaya Zapin tervalidasi pakar.",
-        "total_chunks": len(vector_store.documents)
+        "message": f"Berhasil memasukkan {stats['added']} modul pengetahuan dasar Budaya Zapin tervalidasi pakar.",
+        "added_chunks": stats["added"],
+        "skipped_duplicates": stats["skipped_duplicates"],
+        "total_chunks": stats["total_chunks"]
+    }
+
+@router.post("/deduplicate")
+async def deduplicate_documents(_admin: dict = Depends(require_dataset_admin)):
+    """Membersihkan chunk duplikat pada pangkalan data vektor."""
+    removed = vector_store.deduplicate()
+    return {
+        "status": "success",
+        "removed_duplicates": removed,
+        "total_chunks": len(vector_store.documents),
+        "message": f"Berhasil membersihkan {removed} chunk duplikat."
     }
 
 @router.post("/clear")
-async def clear_all_documents():
+async def clear_all_documents(_admin: dict = Depends(require_dataset_admin)):
     """Mengosongkan seluruh pangkalan data vektor dan riwayat dokumen."""
     vector_store.clear()
     return {"status": "success", "message": "Pangkalan data pengetahuan berhasil dikosongkan."}

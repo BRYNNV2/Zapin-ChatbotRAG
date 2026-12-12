@@ -1,7 +1,7 @@
 import uuid
 from typing import List, Optional
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload, joinedload
@@ -23,10 +23,17 @@ class UpdateSessionRequest(BaseModel):
 
 @router.get("")
 def list_sessions(
+    authorization: Optional[str] = Header(None),
     current_user_id: Optional[str] = Depends(get_current_user_id_optional),
     db: Session = Depends(get_db)
 ):
     """Mengambil daftar riwayat percakapan milik pengguna aktif dari PostgreSQL."""
+    if authorization and authorization.strip() and not current_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesi login telah berakhir atau tidak valid. Silakan masuk kembali."
+        )
+
     if not db:
         return {"status": "success", "sessions": []}
 
@@ -62,10 +69,17 @@ def list_sessions(
 @router.post("")
 def create_session(
     req: CreateSessionRequest,
+    authorization: Optional[str] = Header(None),
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: Session = Depends(get_db)
 ):
     """Membuat thread percakapan baru di database PostgreSQL."""
+    if authorization and authorization.strip() and not current_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesi login telah berakhir atau tidak valid. Silakan masuk kembali."
+        )
+
     if not db:
         raise HTTPException(status_code=500, detail="Database belum terhubung.")
 
@@ -166,8 +180,11 @@ def get_session_detail(
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
     # Cek hak akses jika sesi berpemilik
-    if session.user_id and current_user_id and session.user_id != current_user_id:
-        raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
+    if session.user_id:
+        if not current_user_id:
+            raise HTTPException(status_code=401, detail="Autentikasi diperlukan untuk mengakses sesi ini.")
+        if session.user_id != current_user_id:
+            raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
 
     return {
         "status": "success",
@@ -192,8 +209,11 @@ def update_session(
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
-    if session.user_id and current_user and session.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
+    if session.user_id:
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Autentikasi diperlukan untuk mengubah sesi ini.")
+        if session.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
 
     session.title = req.title.strip() or session.title
     session.updated_at = datetime.utcnow()
@@ -222,8 +242,11 @@ def delete_session(
     if not session:
         raise HTTPException(status_code=404, detail="Sesi percakapan tidak ditemukan.")
 
-    if session.user_id and current_user and session.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
+    if session.user_id:
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Autentikasi diperlukan untuk menghapus sesi ini.")
+        if session.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sesi ini.")
 
     db.delete(session)
     db.commit()

@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Pencil, Check, X, Camera, Trash2, Crop } from 'lucide-react';
 import AvatarCropModal from './AvatarCropModal';
+import { apiFetch } from '../config/api';
 import '../styles/account-settings.css';
 
 const getInitials = (user) => {
@@ -96,7 +97,7 @@ export default function AccountSettingsTab({
     setIsSaving(true);
     setFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/auth/me', {
+      const res = await apiFetch('/api/auth/me', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -169,7 +170,7 @@ export default function AccountSettingsTab({
     setIsUploadingAvatar(true);
     setFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/auth/me', {
+      const res = await apiFetch('/api/auth/me', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -211,7 +212,7 @@ export default function AccountSettingsTab({
     setIsUploadingAvatar(true);
     setFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/auth/me', {
+      const res = await apiFetch('/api/auth/me', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -252,7 +253,7 @@ export default function AccountSettingsTab({
     setIsDeleting(true);
     setFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/auth/me', {
+      const res = await apiFetch('/api/auth/me', {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${authToken}`

@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = "958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com"
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
 
+    # Security & Upload Limits
+    ADMIN_API_KEY: str = ""
+    MAX_UPLOAD_SIZE_MB: int = 15
+
     # Email SMTP Settings (pengiriman OTP Gmail / SMTP)
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587

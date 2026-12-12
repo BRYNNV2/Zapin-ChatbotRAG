@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PanelLeftOpen, BookOpen, SquarePen, Bell, X } from 'lucide-react';
 import ChatHistorySidebar from './components/ChatHistorySidebar';
 import ChatContainer from './components/ChatContainer';
@@ -7,6 +7,7 @@ import AuthModal from './components/AuthModal';
 import SettingsPage from './components/SettingsPage';
 import SettingsModal from './components/SettingsModal';
 import { playNotificationChime, sendBrowserNotification } from './utils/notifications';
+import { apiFetch, apiUrl, AUTH_EXPIRED_EVENT } from './config/api';
 
 const getSessionsCacheKey = (userId) => `zapin_sessions_cache_${userId}`;
 
@@ -306,6 +307,7 @@ export default function App() {
       : {}
   );
   const selectRequestSeqRef = useRef(0);
+  const authExpiredHandledRef = useRef(false);
 
   // Parameter RAG default (berjalan di belakang layar)
   const [ragParams] = useState({ top_k: 4, threshold: 0.30 });
@@ -408,7 +410,7 @@ export default function App() {
 
     try {
       const headers = { 'Authorization': `Bearer ${token}` };
-      const res = await fetch('http://localhost:8000/api/chat/sessions', { headers });
+      const res = await apiFetch('/api/chat/sessions', { headers });
       if (res.ok) {
         const data = await res.json();
         if (data.sessions) {
@@ -463,8 +465,57 @@ export default function App() {
     }
   }, [messages, authToken, currentUser?.id, activeSessionId, isLoadingSession]);
 
+  const clearLocalAuthState = useCallback((userIdToClear = currentUser?.id) => {
+    clearSessionsCache(userIdToClear);
+    clearActiveSessionId(userIdToClear);
+    clearGuestState();
+    sessionMessagesCacheRef.current = {};
+    selectRequestSeqRef.current += 1;
+    setIsLoadingSession(false);
+    setCurrentUser(null);
+    setAuthToken('');
+    try {
+      localStorage.removeItem('zapin_user');
+      localStorage.removeItem('zapin_token');
+    } catch {}
+    setSessions([]);
+    setActiveSessionId(null);
+    setMessages([]);
+    setActiveSources([]);
+    setDrawerOpen(false);
+    setSettingsModalOpen(false);
+    closeSidebarOnMobile();
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    const onAuthExpired = (e) => {
+      if (authExpiredHandledRef.current) return;
+      let existingToken = '';
+      try {
+        existingToken = localStorage.getItem('zapin_token') || '';
+      } catch {}
+      if (!existingToken && !authToken) return;
+
+      authExpiredHandledRef.current = true;
+      clearLocalAuthState(currentUser?.id);
+      showAppToast({
+        type: 'error',
+        title: 'Sesi Login Berakhir',
+        message:
+          e?.detail?.reason ||
+          'Sesi login Anda telah berakhir atau akun masuk di perangkat lain. Silakan masuk kembali.'
+      });
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+    };
+
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+  }, [authToken, currentUser?.id, clearLocalAuthState]);
+
   // Handler Auth Berhasil: muat daftar riwayat ke sidebar, tetapi tetap mulai dari percakapan baru
   const handleAuthSuccess = (user, token) => {
+    authExpiredHandledRef.current = false;
     clearGuestState();
     clearActiveSessionId(user?.id);
     setCurrentUser(user);
@@ -483,7 +534,7 @@ export default function App() {
   const handleLogout = async () => {
     try {
       if (authToken) {
-        await fetch('http://localhost:8000/api/auth/logout', {
+        await fetch(apiUrl('/api/auth/logout'), {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${authToken}` }
         });
@@ -491,23 +542,8 @@ export default function App() {
     } catch (err) {
       console.warn('Logout error:', err.message);
     }
-    clearSessionsCache(currentUser?.id);
-    clearActiveSessionId(currentUser?.id);
-    clearGuestState();
-    sessionMessagesCacheRef.current = {};
-    selectRequestSeqRef.current += 1;
-    setIsLoadingSession(false);
-    setCurrentUser(null);
-    setAuthToken('');
-    localStorage.removeItem('zapin_user');
-    localStorage.removeItem('zapin_token');
-    setSessions([]);
-    setActiveSessionId(null);
-    setMessages([]);
-    setActiveSources([]);
-    setDrawerOpen(false);
-    setSettingsModalOpen(false);
-    closeSidebarOnMobile();
+    authExpiredHandledRef.current = false;
+    clearLocalAuthState(currentUser?.id);
   };
 
   const handleUserUpdated = (updatedUser) => {
@@ -518,24 +554,8 @@ export default function App() {
   };
 
   const handleAccountDeleted = () => {
-    clearSessionsCache(currentUser?.id);
-    clearActiveSessionId(currentUser?.id);
-    clearGuestState();
-    sessionMessagesCacheRef.current = {};
-    selectRequestSeqRef.current += 1;
-    setIsLoadingSession(false);
-    setCurrentUser(null);
-    setAuthToken('');
-    try {
-      localStorage.removeItem('zapin_user');
-      localStorage.removeItem('zapin_token');
-    } catch {}
-    setSessions([]);
-    setActiveSessionId(null);
-    setMessages([]);
-    setActiveSources([]);
-    setDrawerOpen(false);
-    setSettingsModalOpen(false);
+    authExpiredHandledRef.current = false;
+    clearLocalAuthState(currentUser?.id);
   };
 
   const handleClearAllSessions = () => {
@@ -588,7 +608,7 @@ export default function App() {
         'Authorization': `Bearer ${authToken}`
       };
 
-      const res = await fetch('http://localhost:8000/api/chat/sessions', {
+      const res = await apiFetch('/api/chat/sessions', {
         method: 'POST',
         headers,
         body: JSON.stringify({ title: 'Obrolan Baru' })
@@ -649,7 +669,7 @@ export default function App() {
 
     try {
       const headers = { 'Authorization': `Bearer ${token}` };
-      const res = await fetch(`http://localhost:8000/api/chat/sessions/${id}`, { headers });
+      const res = await apiFetch(`/api/chat/sessions/${id}`, { headers });
       if (selectRequestSeqRef.current !== reqSeq) return;
 
       if (res.status === 404 || res.status === 403) {
@@ -702,7 +722,7 @@ export default function App() {
     delete sessionMessagesCacheRef.current[id];
     if (authToken && !String(id).startsWith('guest-')) {
       try {
-        await fetch(`http://localhost:8000/api/chat/sessions/${id}`, {
+        await apiFetch(`/api/chat/sessions/${id}`, {
           method: 'DELETE',
           headers: { 'Authorization': `Bearer ${authToken}` }
         });
@@ -736,7 +756,7 @@ export default function App() {
 
     if (authToken && !String(id).startsWith('guest-')) {
       try {
-        const res = await fetch(`http://localhost:8000/api/chat/sessions/${id}`, {
+        const res = await apiFetch(`/api/chat/sessions/${id}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -765,7 +785,7 @@ export default function App() {
 
     if (sessionMessages.length === 0 && authToken && !String(id).startsWith('guest-')) {
       try {
-        const res = await fetch(`http://localhost:8000/api/chat/sessions/${id}`, {
+        const res = await apiFetch(`/api/chat/sessions/${id}`, {
           headers: { 'Authorization': `Bearer ${authToken}` }
         });
         if (res.ok) {
@@ -809,7 +829,7 @@ export default function App() {
           'Authorization': `Bearer ${authToken}`
         };
 
-        const sessRes = await fetch('http://localhost:8000/api/chat/sessions', {
+        const sessRes = await apiFetch('/api/chat/sessions', {
           method: 'POST',
           headers,
           body: JSON.stringify({ title: 'Obrolan Baru' })
@@ -853,9 +873,13 @@ export default function App() {
     }
 
     try {
-      const res = await fetch('http://localhost:8000/api/chat/query', {
+      const queryHeaders = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        queryHeaders['Authorization'] = `Bearer ${authToken}`;
+      }
+      const res = await apiFetch('/api/chat/query', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: queryHeaders,
         body: JSON.stringify({
           query: queryText,
           top_k: ragParams.top_k,
@@ -869,7 +893,8 @@ export default function App() {
       });
 
       if (!res.ok) {
-        throw new Error(`Server status: ${res.status}`);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Server status: ${res.status}`);
       }
 
       const data = await res.json();
@@ -948,7 +973,7 @@ export default function App() {
     } catch (err) {
       const errorMsg = {
         sender: 'assistant',
-        text: `Maaf, terjadi kendala saat menghubungkan ke sistem RAG backend (${err.message}). Pastikan server backend FastAPI berjalan di port 8000.`,
+        text: `Maaf, terjadi kendala saat memproses permintaan (${err.message}). Pastikan koneksi dan server backend berjalan normal.`,
         sources: [],
         timestamp: new Date().toISOString()
       };

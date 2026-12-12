@@ -21,6 +21,7 @@ import {
   Info
 } from 'lucide-react';
 import AccountSettingsTab from './AccountSettingsTab';
+import { apiFetch } from '../config/api';
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
@@ -129,7 +130,7 @@ export default function SettingsModal({
       setIsLoadingUsage(true);
       setUsageError('');
       try {
-        const res = await fetch('http://localhost:8000/api/auth/usage', {
+        const res = await apiFetch('/api/auth/usage', {
           headers: { Authorization: `Bearer ${authToken}` }
         });
         const data = await res.json().catch(() => ({}));
@@ -263,7 +264,7 @@ export default function SettingsModal({
 
     setIsUpdatingPassword(true);
     try {
-      const res = await fetch('http://localhost:8000/api/auth/password', {
+      const res = await apiFetch('/api/auth/password', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -310,7 +311,7 @@ export default function SettingsModal({
     setIsExporting(true);
     setPrivacyFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/chat/sessions/export', {
+      const res = await apiFetch('/api/chat/sessions/export', {
         headers: { Authorization: `Bearer ${authToken}` }
       });
       const data = await res.json().catch(() => ({}));
@@ -355,7 +356,7 @@ export default function SettingsModal({
     setIsClearingHistory(true);
     setPrivacyFeedback(null);
     try {
-      const res = await fetch('http://localhost:8000/api/chat/sessions/all', {
+      const res = await apiFetch('/api/chat/sessions/all', {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${authToken}` }
       });

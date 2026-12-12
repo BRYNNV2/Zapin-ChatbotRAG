@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BookOpen, ShieldCheck, FileText, CheckCircle2, Search } from 'lucide-react';
+import { apiUrl } from '../config/api';
 
 export default function DocumentManager() {
   const [documents, setDocuments] = useState([]);
@@ -9,7 +10,7 @@ export default function DocumentManager() {
   const fetchDocuments = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/api/dataset/documents');
+      const res = await fetch(apiUrl('/api/dataset/documents'));
       const data = await res.json();
       setDocuments(data.documents || []);
     } catch (err) {

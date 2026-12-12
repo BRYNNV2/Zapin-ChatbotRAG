@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BarChart3, Play, Download, CheckCircle, XCircle, ArrowUpRight, Zap, BookOpen, ShieldAlert, Cpu } from 'lucide-react';
+import { apiUrl } from '../config/api';
 
 export default function EvaluationDashboard() {
   const [loading, setLoading] = useState(false);
@@ -12,7 +13,7 @@ export default function EvaluationDashboard() {
   const runBenchmark = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/api/evaluation/run_retrieval', {
+      const res = await fetch(apiUrl('/api/evaluation/run_retrieval'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ top_k: topK })
@@ -30,7 +31,7 @@ export default function EvaluationDashboard() {
     if (!compareQuery.trim()) return;
     setCompareLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/api/evaluation/run_generation_compare', {
+      const res = await fetch(apiUrl('/api/evaluation/run_generation_compare'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: compareQuery.trim() })

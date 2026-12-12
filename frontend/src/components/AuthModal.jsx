@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Check, Sparkles, Mail, User, Lock, Eye, EyeOff } from 'lucide-react';
 import zapinDancerArt from '../assets/zapin_login_dancer.png';
+import { apiUrl } from '../config/api';
 
 const GOOGLE_CLIENT_ID = '958780297350-1f7cicsb2nei8rcvtpibfvptv452s902.apps.googleusercontent.com';
 
@@ -112,7 +113,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/google', {
+      const res = await fetch(apiUrl('/api/auth/google'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -316,7 +317,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -361,7 +362,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     const otpMode = authView === 'reset' ? 'reset' : 'register';
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/email/send-otp', {
+      const res = await fetch(apiUrl('/api/auth/email/send-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -403,7 +404,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/email/check-otp', {
+      const res = await fetch(apiUrl('/api/auth/email/check-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -451,7 +452,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     setErrorMsg('');
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/email/verify-otp', {
+      const res = await fetch(apiUrl('/api/auth/email/verify-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -498,7 +499,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode 
     const otpMode = authView === 'reset' ? 'reset' : 'register';
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/email/verify-otp', {
+      const res = await fetch(apiUrl('/api/auth/email/verify-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
