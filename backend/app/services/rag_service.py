@@ -491,6 +491,37 @@ class RAGService:
         return None
 
     @classmethod
+    def _is_zapin_domain_query(cls, query: str) -> bool:
+        """Mendeteksi apakah kueri secara spesifik membahas domain Tari Zapin Melayu Riau."""
+        q_clean, q_collapsed = cls._normalize_conversational(query)
+        if not q_clean:
+            return False
+
+        tokens = set(q_clean.split()) | set(q_collapsed.split())
+        zapin_tokens = {
+            "zapin", "zafin", "zaffan", "zapinai", "tahto", "tahtim", "pecah",
+            "marwas", "gambus", "belanga", "tanjak", "songket", "hadramaut",
+            "penyengat", "siak", "bengkalis", "meskom", "wainab", "kopak",
+            "keluang", "rebana", "dok"
+        }
+        if tokens & zapin_tokens:
+            return True
+
+        zapin_phrases = (
+            "teluk belanga", "cekak musang", "kain samping", "baju kurung",
+            "siku keluang", "titi batang", "anak ayam", "melayu riau",
+            "tari melayu", "tarian melayu", "budaya melayu", "adat melayu",
+            "ragam gerak", "gerak sembah", "gerak alif", "gerak sut",
+            "malay dance", "riau malay"
+        )
+        texts = (q_clean, q_collapsed)
+        return any(
+            re.search(rf'\b{re.escape(p)}\b', txt)
+            for p in zapin_phrases
+            for txt in texts
+        )
+
+    @classmethod
     def _is_conversational_query(cls, query: str) -> bool:
         """Mendeteksi apakah kueri berupa sapaan, pujian, identitas, atau ucapan terima kasih."""
         return cls._classify_conversational_intent(query) is not None
@@ -711,20 +742,39 @@ class RAGService:
                     "source_traceability_rate": 1.0
                 }
 
-            if lang == "en":
-                fallback_msg = (
-                    "Based on our current expert-validated Zapin cultural knowledge base, "
-                    f"information on the topic *\"{clean_q}\"* is not recorded in our verified documents.\n\n"
-                    "- **Suggestion:** Please rephrase your question to be more specific to **Malay Riau Zapin Dance culture**.\n"
-                    "- Or try related keywords such as: *Tahto movement, Pecah movement, Marwas percussion, Gambus, Teluk Belanga attire, or Hadramaut history*."
-                )
+            is_zapin_topic = self._is_zapin_domain_query(clean_q)
+            if is_zapin_topic:
+                if lang == "en":
+                    fallback_msg = (
+                        "Based on our current expert-validated Zapin cultural knowledge base, "
+                        f"information on the topic *\"{clean_q}\"* is not recorded in our verified documents.\n\n"
+                        "- **Suggestion:** Please rephrase your question to be more specific to **Malay Riau Zapin Dance culture**.\n"
+                        "- Or try related keywords such as: *Tahto movement, Pecah movement, Marwas percussion, Gambus, Teluk Belanga attire, or Hadramaut history*."
+                    )
+                else:
+                    fallback_msg = (
+                        "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi oleh pakar saat ini, "
+                        f"informasi mengenai topik *\"{clean_q}\"* belum tercatat dalam dokumen terverifikasi kami.\n\n"
+                        "- **Saran:** Coba susun ulang pertanyaan Anda agar lebih spesifik mengenai Seni Budaya Tari Zapin Melayu Riau.\n"
+                        "- Atau coba gunakan kata kunci terkait seperti: *gerak Tahto, gerak Pecah, alat musik Marwas, Gambus, busana Teluk Belanga, atau sejarah Hadramaut*."
+                    )
             else:
-                fallback_msg = (
-                    "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi oleh pakar saat ini, "
-                    f"informasi mengenai topik *\"{clean_q}\"* belum tercatat dalam dokumen terverifikasi kami.\n\n"
-                    "- **Saran:** Coba susun ulang pertanyaan Anda agar lebih spesifik mengenai Seni Budaya Tari Zapin Melayu Riau.\n"
-                    "- Atau coba gunakan kata kunci terkait seperti: *gerak Tahto, gerak Pecah, alat musik Marwas, Gambus, busana Teluk Belanga, atau sejarah Hadramaut*."
-                )
+                if lang == "en":
+                    fallback_msg = (
+                        f"Sorry, I do not know or cannot answer questions regarding *\"{clean_q}\"* "
+                        "because it is outside the scope of **Malay Riau Zapin Dance Cultural Heritage** "
+                        "recorded in our expert-validated documents.\n\n"
+                        "You can ask about Zapin Dance topics such as *Tahto movement, Pecah movement, "
+                        "Marwas & Gambus instruments, Teluk Belanga attire, or Hadramaut history*."
+                    )
+                else:
+                    fallback_msg = (
+                        f"Maaf, saya tidak mengetahui atau tidak dapat menjawab pertanyaan mengenai *\"{clean_q}\"* "
+                        "karena berada di luar cakupan **Seni Budaya Tari Zapin Melayu Riau** "
+                        "yang tercatat dalam dokumen tervalidasi kami.\n\n"
+                        "Anda dapat menanyakan topik seputar Tari Zapin, seperti *gerak Tahto, gerak Pecah, "
+                        "alat musik Marwas & Gambus, busana Teluk Belanga, atau sejarah Hadramaut*."
+                    )
             return {
                 "query": clean_q,
                 "answer": fallback_msg,

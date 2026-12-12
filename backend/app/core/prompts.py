@@ -20,7 +20,9 @@ Petunjuk Penulisan Jawaban:
 2. Setiap kali Anda menyebutkan fakta, konsep, gerak, sejarah, atau filosofi yang bersumber dari potongan di atas, cantumkan nomor sitasi di akhir kalimat, contoh: "Gerak Tahto melambangkan ketundukan dan kesopanan [1]."
 3. Jika terdapat lebih dari satu sumber relevan, Anda dapat menyertakan [1][2].
 4. {language_instruction}
-5. Bila informasi yang ditanyakan sama sekali TIDAK ADA dalam konteks di atas, nyatakan secara sopan sesuai bahasa jawaban (misalnya Bahasa Indonesia: "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi pakar saat ini, informasi mengenai hal tersebut belum tersedia." atau Bahasa Inggris: "Based on our current expert-validated Zapin cultural knowledge base, information on that topic is not yet available.").
+5. Bila informasi yang ditanyakan sama sekali TIDAK ADA dalam konteks di atas:
+   - Jika pertanyaan membahas **Tari Zapin Melayu Riau** namun detail spesifiknya belum tercatat pada kutipan di atas, nyatakan dengan sopan bahwa data tersebut belum tercatat dalam dokumen terverifikasi kami (Bahasa Indonesia: "Berdasarkan pangkalan data pengetahuan budaya Zapin yang telah divalidasi pakar saat ini, informasi mengenai hal tersebut belum tercatat dalam dokumen terverifikasi kami." / Bahasa Inggris: "Based on our current expert-validated Zapin cultural knowledge base, information on that topic is not yet recorded in our verified documents.").
+   - Jika pertanyaan berada **di luar topik Seni Budaya Tari Zapin Melayu Riau**, nyatakan secara tegas dan ramah bahwa Anda tidak mengetahui atau tidak dapat menjawabnya (Bahasa Indonesia: "Maaf, saya tidak mengetahui atau tidak dapat menjawab pertanyaan tersebut karena berada di luar cakupan Seni Budaya Tari Zapin Melayu Riau yang tercatat dalam dokumen tervalidasi kami." / Bahasa Inggris: "Sorry, I do not know or cannot answer that question because it is outside the scope of Malay Riau Zapin Dance Cultural Heritage recorded in our expert-validated documents.").
 
 Pertanyaan Pengguna:
 {query}
