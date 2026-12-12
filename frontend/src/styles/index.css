@@ -1423,6 +1423,58 @@ body {
   color: #0d0d0d;
 }
 
+.assistant-rating-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid #e5e7eb;
+}
+
+.action-btn-rating {
+  padding: 4px 7px;
+}
+
+.action-btn-rating.is-rated-up {
+  background: rgba(16, 163, 127, 0.12);
+  color: #047857;
+}
+
+.action-btn-rating.is-rated-up:hover {
+  background: rgba(16, 163, 127, 0.18);
+  color: #065f46;
+}
+
+.action-btn-rating.is-rated-down {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
+}
+
+.action-btn-rating.is-rated-down:hover {
+  background: rgba(220, 38, 38, 0.16);
+  color: #991b1b;
+}
+
+[data-theme="dark"] .action-btn-small:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3f4f6;
+}
+
+[data-theme="dark"] .assistant-rating-group {
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .action-btn-rating.is-rated-up {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+[data-theme="dark"] .action-btn-rating.is-rated-down {
+  background: rgba(248, 113, 113, 0.16);
+  color: #f87171;
+}
+
 .source-pill-btn {
   background: #f9f9fa;
   border: 1px solid #e5e5e5;

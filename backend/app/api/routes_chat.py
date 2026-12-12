@@ -6,8 +6,8 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from app.services.rag_service import rag_service
 from app.db.session import get_db
-from app.db.models import Conversation, ChatMessage
-from app.api.routes_auth import get_current_user_id_optional
+from app.db.models import Conversation, ChatMessage, User
+from app.api.routes_auth import get_current_user_id_optional, get_current_user
 from app.core.rate_limiter import get_client_ip, check_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
@@ -26,6 +26,10 @@ class ChatRequest(BaseModel):
 
 class CompareRequest(BaseModel):
     query: str = Field(..., max_length=2000, description="Pertanyaan untuk perbandingan RAG vs Baseline")
+
+class MessageRatingRequest(BaseModel):
+    rating: Optional[str] = Field(None, description="Nilai rating: 'up', 'down', atau None untuk membatalkan")
+    note: Optional[str] = Field(None, max_length=500, description="Catatan umpan balik opsional")
 
 @router.post("/query")
 def ask_zapin_assistant(
@@ -118,7 +122,8 @@ def ask_zapin_assistant(
             )
         resolved_session_title = suggested_title
 
-        # 2. Jika session_id disediakan, db aktif, dan bukan mode tamu, simpan percakapan ke PostgreSQL
+        # 3. Jika session_id disediakan, db aktif, dan bukan mode tamu, simpan percakapan ke PostgreSQL
+        saved_assistant_msg_id = None
         if target_conv and db:
             try:
                 conv = target_conv
@@ -152,16 +157,105 @@ def ask_zapin_assistant(
                     resolved_session_title = conv.title
                     conv.updated_at = datetime.utcnow()
                     db.commit()
+                    saved_assistant_msg_id = assistant_msg.id
             except Exception as db_err:
                 print(f"[ChatRoute] Peringatan penyimpanan ke database: {db_err}")
                 db.rollback()
 
+        response["message_id"] = saved_assistant_msg_id
         response["session_title"] = resolved_session_title
         return response
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Terjadi kesalahan pemrosesan RAG: {str(e)}")
+
+@router.post("/messages/{message_id}/rating")
+def rate_assistant_message(
+    message_id: str,
+    req: MessageRatingRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """Menyimpan atau membatalkan rating (👍/👎) pada pesan balasan AI milik pengguna."""
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit("chat_rating_ip", client_ip, max_requests=60, window_seconds=60)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Terlalu banyak permintaan penilaian. Coba lagi dalam {retry_after} detik."
+        )
+
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    clean_rating = (
+        req.rating.strip().lower()
+        if isinstance(req.rating, str) and req.rating.strip()
+        else None
+    )
+    if clean_rating not in (None, "up", "down"):
+        raise HTTPException(status_code=400, detail="Nilai rating harus 'up', 'down', atau kosong.")
+
+    msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
+    if not msg:
+        raise HTTPException(status_code=404, detail="Pesan tidak ditemukan.")
+
+    if msg.sender != "assistant":
+        raise HTTPException(status_code=400, detail="Hanya jawaban asisten yang dapat diberi rating.")
+
+    conv = db.query(Conversation).filter(Conversation.id == msg.conversation_id).first()
+    if not conv or conv.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Tidak memiliki akses untuk menilai pesan ini.")
+
+    msg.rating = clean_rating
+    msg.rating_note = (
+        req.note.strip()
+        if (req.note and req.note.strip() and clean_rating)
+        else None
+    )
+    db.commit()
+
+    return {
+        "status": "success",
+        "message_id": msg.id,
+        "rating": msg.rating,
+        "rating_note": msg.rating_note,
+    }
+
+
+@router.get("/ratings/summary")
+def get_rating_summary(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mengambil rekapitulasi rating kepuasan jawaban AI milik pengguna (untuk evaluasi UAT skripsi)."""
+    if not db:
+        raise HTTPException(status_code=500, detail="Database belum terhubung.")
+
+    rows = (
+        db.query(ChatMessage.rating)
+        .join(Conversation, Conversation.id == ChatMessage.conversation_id)
+        .filter(
+            Conversation.user_id == current_user.id,
+            ChatMessage.sender == "assistant",
+            ChatMessage.rating.in_(["up", "down"]),
+        )
+        .all()
+    )
+    up_count = sum(1 for (r,) in rows if r == "up")
+    down_count = sum(1 for (r,) in rows if r == "down")
+    total = up_count + down_count
+
+    return {
+        "status": "success",
+        "total_rated": total,
+        "thumbs_up": up_count,
+        "thumbs_down": down_count,
+        "satisfaction_rate_percent": round((up_count / total) * 100, 1) if total > 0 else 0.0,
+    }
+
 
 @router.post("/compare")
 def compare_rag_vs_baseline(req: CompareRequest, request: Request = None):

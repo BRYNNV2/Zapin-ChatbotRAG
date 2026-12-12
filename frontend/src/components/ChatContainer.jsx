@@ -4,6 +4,8 @@ import {
   Sparkles,
   Copy,
   Check,
+  ThumbsUp,
+  ThumbsDown,
   BookOpen,
   Compass,
   Music,
@@ -40,6 +42,7 @@ export default function ChatContainer({
   isLoadingSession = false,
   activeSessionId = null,
   onOpenSources,
+  onRateMessage,
   currentUser,
   onOpenAuthModal,
   userPrefs
@@ -294,6 +297,29 @@ export default function ChatContainer({
                             {copiedIdx === idx ? <Check size={13} color="#10a37f" /> : <Copy size={13} />}
                             <span>{copiedIdx === idx ? 'Disalin' : 'Salin'}</span>
                           </button>
+
+                          <div className="assistant-rating-group" role="group" aria-label="Beri penilaian jawaban">
+                            <button
+                              type="button"
+                              className={`action-btn-small action-btn-rating ${msg.rating === 'up' ? 'is-rated-up' : ''}`}
+                              onClick={() => onRateMessage && onRateMessage(idx, 'up')}
+                              title={msg.rating === 'up' ? 'Batalkan suka' : 'Jawaban membantu'}
+                              aria-label="Jawaban membantu"
+                              aria-pressed={msg.rating === 'up'}
+                            >
+                              <ThumbsUp size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`action-btn-small action-btn-rating ${msg.rating === 'down' ? 'is-rated-down' : ''}`}
+                              onClick={() => onRateMessage && onRateMessage(idx, 'down')}
+                              title={msg.rating === 'down' ? 'Batalkan tidak membantu' : 'Jawaban kurang tepat'}
+                              aria-label="Jawaban kurang tepat"
+                              aria-pressed={msg.rating === 'down'}
+                            >
+                              <ThumbsDown size={13} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>

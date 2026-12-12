@@ -907,9 +907,11 @@ export default function App() {
 
       const data = await res.json();
       const assistantMsg = {
+        id: data.message_id || `local-ast-${Date.now()}`,
         sender: 'assistant',
         text: data.answer,
         sources: data.sources || [],
+        rating: null,
         highestSimilarity: data.highest_similarity || 0,
         traceabilityRate: data.source_traceability_rate || 1.0,
         timestamp: new Date().toISOString()
@@ -1003,6 +1005,67 @@ export default function App() {
       }
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Handler Rating Jawaban AI (👍 / 👎)
+  const handleRateMessage = async (msgIndex, clickedRating) => {
+    const targetMsg = messages[msgIndex];
+    if (!targetMsg || targetMsg.sender !== 'assistant') return;
+
+    const prevRating = targetMsg.rating || null;
+    const nextRating = prevRating === clickedRating ? null : clickedRating;
+
+    const applyRating = (ratingVal) => {
+      const updated = messages.map((m, idx) =>
+        idx === msgIndex ? { ...m, rating: ratingVal } : m
+      );
+      setMessages(updated);
+      if (activeSessionId) {
+        sessionMessagesCacheRef.current[activeSessionId] = updated;
+        if (authToken && currentUser?.id && !String(activeSessionId).startsWith('guest-')) {
+          writeSessionMessagesCache(currentUser.id, activeSessionId, updated);
+        } else {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSessionId ? { ...s, messages: updated } : s
+            )
+          );
+        }
+      }
+    };
+
+    applyRating(nextRating);
+
+    if (authToken && targetMsg.id && !String(targetMsg.id).startsWith('local-')) {
+      try {
+        const res = await apiFetch(`/api/chat/messages/${targetMsg.id}/rating`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${authToken}`
+          },
+          body: JSON.stringify({ rating: nextRating })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          applyRating(prevRating);
+          showAppToast({
+            type: 'error',
+            title: 'Gagal Menyimpan Penilaian',
+            message: errData.detail || 'Penilaian tidak dapat disimpan.'
+          });
+          return;
+        }
+      } catch {
+        applyRating(prevRating);
+        showAppToast({
+          type: 'error',
+          title: 'Gagal Menyimpan Penilaian',
+          message: 'Tidak dapat terhubung ke server backend.'
+        });
+        return;
+      }
     }
   };
 
@@ -1197,6 +1260,7 @@ export default function App() {
                   isLoadingSession={isLoadingSession}
                   activeSessionId={activeSessionId}
                   onOpenSources={handleOpenSources}
+                  onRateMessage={handleRateMessage}
                   currentUser={currentUser}
                   onOpenAuthModal={openAuthModal}
                   userPrefs={userPrefs}

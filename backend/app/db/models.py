@@ -73,6 +73,8 @@ class ChatMessage(Base):
     sender = Column(String(20), nullable=False)  # "user" atau "assistant"
     text = Column(Text, nullable=False)
     sources = Column(JSON, nullable=True)  # Menyimpan array sumber naskah & validasi pakar
+    rating = Column(String(10), nullable=True)  # "up", "down", atau None
+    rating_note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     conversation = relationship("Conversation", back_populates="messages")
@@ -93,5 +95,7 @@ class ChatMessage(Base):
             "sender": self.sender,
             "text": self.text,
             "sources": parsed_sources,
+            "rating": self.rating,
+            "rating_note": self.rating_note,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }

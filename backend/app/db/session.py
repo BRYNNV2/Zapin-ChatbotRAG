@@ -58,6 +58,8 @@ def init_db():
         Base.metadata.create_all(bind=engine)
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT"))
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS rating VARCHAR(10)"))
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS rating_note TEXT"))
         print("[Database] Seluruh tabel database PostgreSQL (Neon) berhasil diverifikasi/dibuat.")
     except Exception as e:
         print(f"[Database] Gagal menginisialisasi tabel database: {e}")
