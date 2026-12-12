@@ -4,7 +4,13 @@ import time
 import requests
 from typing import List, Dict, Any, Optional, Tuple
 from app.core.config import settings
-from app.core.prompts import ZAPIN_SYSTEM_PERSONA, RAG_GENERATION_PROMPT, BASELINE_NO_RAG_PROMPT, QUERY_ROUTER_PROMPT
+from app.core.prompts import (
+    ZAPIN_SYSTEM_PERSONA,
+    RAG_GENERATION_PROMPT,
+    BASELINE_NO_RAG_PROMPT,
+    QUERY_ROUTER_PROMPT,
+    QUERY_REWRITE_PROMPT,
+)
 from app.services.embedding_service import embedding_service
 from app.services.vector_store import vector_store
 
@@ -296,6 +302,127 @@ class RAGService:
         except Exception as e:
             print(f"[RAGService] Peringatan Hybrid Query Router (fail closed): {e}")
             return None
+
+    _NYA_EXCLUDED_WORDS = {
+        "tanya", "bertanya", "menanya", "punya", "mempunyai", "hanya", "dunia",
+        "banyak", "ternyata", "biasanya", "umumnya", "awalnya", "akhirnya", "misalnya"
+    }
+
+    @staticmethod
+    def _format_history_lines(
+        history: Optional[List[Dict[str, str]]],
+        max_messages: int = 6,
+        max_chars: int = 320
+    ) -> str:
+        """Memformat riwayat percakapan terakhir menjadi teks ringkas untuk konteks lanjutan."""
+        if not history:
+            return ""
+        lines = []
+        for item in history[-max_messages:]:
+            if not isinstance(item, dict):
+                continue
+            sender = str(item.get("sender", "")).strip().lower()
+            text = re.sub(r'\s+', ' ', str(item.get("text", "") or "")).strip()
+            if not text or sender not in ("user", "assistant"):
+                continue
+            if len(text) > max_chars:
+                text = text[:max_chars].rstrip() + "..."
+            label = "Pengguna" if sender == "user" else "Asisten"
+            lines.append(f"{label}: {text}")
+        return "\n".join(lines)
+
+    @classmethod
+    def _needs_contextual_rewrite(cls, query: str) -> bool:
+        """Mendeteksi apakah kueri mengandung kata rujukan/lanjutan yang memerlukan konteks dialog sebelumnya."""
+        q_clean, q_collapsed = cls._normalize_conversational(query)
+        if not q_clean:
+            return False
+
+        words = q_clean.split()
+        if len(words) > 18:
+            return False
+
+        tokens = set(words) | set(q_collapsed.split())
+        followup_tokens = {
+            "itu", "ini", "tersebut", "tadi", "beliau", "mereka", "bedanya",
+            "perbedaannya", "kalau", "kalo", "lalu", "terus", "trus", "selanjutnya",
+            "maksudnya", "detailnya", "contohnya", "it", "its", "this", "that",
+            "they", "them", "those", "these", "elaborate", "more"
+        }
+        # "Apa itu <subjek>?" adalah pertanyaan definisi mandiri ("What is <X>?"),
+        # kecuali hanya "Apa itu?" atau mengandung penanda lanjutan lain.
+        if re.match(r'^apa\s+itu\s+\S+', q_clean):
+            followup_tokens = followup_tokens - {"itu"}
+
+        if tokens & followup_tokens:
+            return True
+
+        for m in re.finditer(r'\b([a-z]{3,}nya)\b', q_clean):
+            if m.group(1) not in cls._NYA_EXCLUDED_WORDS:
+                return True
+
+        followup_phrases = (
+            "bagaimana dengan", "gimana dengan", "apa bedanya", "lebih lanjut",
+            "lebih detail", "jelaskan lagi", "ulangi", "apa hubungannya",
+            "hubungan keduanya", "perbandingan keduanya", "how about", "what about",
+            "tell me more", "explain more", "what is the difference", "compare them"
+        )
+        texts = (q_clean, q_collapsed)
+        return any(
+            re.search(rf'\b{re.escape(p)}\b', txt)
+            for p in followup_phrases
+            for txt in texts
+        )
+
+    def _rewrite_followup_query(
+        self,
+        query: str,
+        history: Optional[List[Dict[str, str]]]
+    ) -> str:
+        """Menulis ulang kueri lanjutan menjadi pertanyaan pencarian mandiri jika dibutuhkan."""
+        if not history or not self._gemini_configured:
+            return query
+        if not self._needs_contextual_rewrite(query):
+            return query
+
+        history_str = self._format_history_lines(history, max_messages=6, max_chars=280)
+        if not history_str:
+            return query
+
+        prompt = QUERY_REWRITE_PROMPT.format(history=history_str, query=query)
+        preferred_models = [
+            settings.GEMINI_MODEL,
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.6-flash",
+            "gemini-flash-latest"
+        ]
+        try:
+            raw = self._generate_with_gemini(
+                prompt,
+                max_output_tokens=256,
+                temperature=0.0,
+                timeout=8,
+                allow_continuation=False,
+                preferred_models=preferred_models
+            )
+            cleaned = (raw or "").strip()
+            for line in cleaned.splitlines():
+                candidate = line.strip()
+                if not candidate:
+                    continue
+                candidate = re.sub(
+                    r'^(?:Pertanyaan Mandiri|Pertanyaan|Rewritten Query|Rewritten|Standalone Question)\s*:\s*',
+                    '',
+                    candidate,
+                    flags=re.IGNORECASE
+                ).strip().strip('"\'').strip()
+                if candidate and len(candidate) <= 240:
+                    return candidate
+        except Exception as e:
+            print(f"[RAGService] Peringatan Query Rewriter (fallback ke kueri asli): {e}")
+
+        return query
 
     @staticmethod
     def _normalize_conversational(query: str) -> Tuple[str, str]:
@@ -699,7 +826,8 @@ class RAGService:
         query: str,
         top_k: int = None,
         threshold: float = None,
-        language: Optional[str] = "auto"
+        language: Optional[str] = "auto",
+        conversation_history: Optional[List[Dict[str, str]]] = None
     ) -> Dict[str, Any]:
         """Menjalankan siklus lengkap RAG: Retrieval -> Prompt Grounding -> LLM Synthesis -> Source Attribution."""
         if not self._gemini_configured:
@@ -719,13 +847,15 @@ class RAGService:
                 "retrieval_method": "Conversational Greeting",
                 "retrieved_count": 0,
                 "highest_similarity": 1.0,
-                "source_traceability_rate": 1.0
+                "source_traceability_rate": 1.0,
+                "rewritten_query": None
             }
 
-        # 1. Retrieval dengan Sentence-BERT
+        # 1. Kondensasi Kueri Lanjutan (Multi-Turn) & Retrieval dengan Sentence-BERT
+        search_query = self._rewrite_followup_query(clean_q, conversation_history)
         t_ret_start = time.perf_counter()
         effective_threshold = threshold if threshold is not None else 0.22
-        retrieved_chunks = self.retrieve_context(clean_q, top_k=top_k, threshold=effective_threshold)
+        retrieved_chunks = self.retrieve_context(search_query, top_k=top_k, threshold=effective_threshold)
         t_ret = time.perf_counter() - t_ret_start
 
         if not retrieved_chunks:
@@ -739,10 +869,14 @@ class RAGService:
                     "retrieval_method": "Hybrid Query Router (LLM Chitchat)",
                     "retrieved_count": 0,
                     "highest_similarity": 1.0,
-                    "source_traceability_rate": 1.0
+                    "source_traceability_rate": 1.0,
+                    "rewritten_query": search_query if search_query != clean_q else None
                 }
 
-            is_zapin_topic = self._is_zapin_domain_query(clean_q)
+            is_zapin_topic = (
+                self._is_zapin_domain_query(search_query)
+                or self._is_zapin_domain_query(clean_q)
+            )
             if is_zapin_topic:
                 if lang == "en":
                     fallback_msg = (
@@ -781,7 +915,8 @@ class RAGService:
                 "sources": [],
                 "retrieval_method": "Sentence-BERT Dense Semantic",
                 "retrieved_count": 0,
-                "source_traceability_rate": 0.0
+                "source_traceability_rate": 0.0,
+                "rewritten_query": search_query if search_query != clean_q else None
             }
 
         # 2. Persiapan Prompt & Sumber Referensi
@@ -801,11 +936,24 @@ class RAGService:
             )
 
         context_str, source_references = self._format_context_for_prompt(retrieved_chunks)
+        formatted_hist = self._format_history_lines(conversation_history, max_messages=4, max_chars=260)
+        history_block = (
+            "\nRingkasan Riwayat Percakapan Sebelumnya (HANYA untuk memahami alur dialog/rujukan, BUKAN sumber fakta):\n"
+            f"{formatted_hist}\n"
+            if formatted_hist
+            else ""
+        )
+        prompt_query = (
+            f"{clean_q} (Konteks lanjutan: {search_query})"
+            if search_query != clean_q
+            else clean_q
+        )
         full_prompt = RAG_GENERATION_PROMPT.format(
             system_persona=ZAPIN_SYSTEM_PERSONA,
+            history_block=history_block,
             context_str=context_str,
             language_instruction=language_instruction,
-            query=query
+            query=prompt_query
         )
 
         # 3. Pemanggilan LLM
@@ -830,14 +978,15 @@ class RAGService:
         traceability_rate = 1.0 if (len(cited_numbers) > 0 and len(valid_citations) == len(cited_numbers)) else 0.8
 
         return {
-            "query": query,
+            "query": clean_q,
             "answer": answer,
             "sources": source_references,
             "cited_citations": list(set(valid_citations)),
             "retrieval_method": "Sentence-BERT Dense Semantic",
             "retrieved_count": len(retrieved_chunks),
             "highest_similarity": retrieved_chunks[0]["similarity_score"] if retrieved_chunks else 0.0,
-            "source_traceability_rate": traceability_rate
+            "source_traceability_rate": traceability_rate,
+            "rewritten_query": search_query if search_query != clean_q else None
         }
 
     def generate_baseline_no_rag(self, query: str) -> Dict[str, Any]:

@@ -9,14 +9,14 @@ Karakteristik Anda:
 """
 
 RAG_GENERATION_PROMPT = """{system_persona}
-
+{history_block}
 Berikut adalah potongan informasi pengetahuan Budaya Zapin yang TELAH DIVALIDASI oleh pakar:
 ----------------------------------------
 {context_str}
 ----------------------------------------
 
 Petunjuk Penulisan Jawaban:
-1. Jawab pertanyaan pengguna HANYA dengan mengacu pada potongan informasi tervalidasi di atas.
+1. Jawab pertanyaan pengguna HANYA dengan mengacu pada potongan informasi tervalidasi di atas (jika ada riwayat percakapan sebelumnya di atas, gunakan HANYA untuk memahami konteks rujukan pertanyaan lanjutan, BUKAN sebagai sumber fakta).
 2. Setiap kali Anda menyebutkan fakta, konsep, gerak, sejarah, atau filosofi yang bersumber dari potongan di atas, cantumkan nomor sitasi di akhir kalimat, contoh: "Gerak Tahto melambangkan ketundukan dan kesopanan [1]."
 3. Jika terdapat lebih dari satu sumber relevan, Anda dapat menyertakan [1][2].
 4. {language_instruction}
@@ -51,3 +51,20 @@ Pesan Pengguna:
 {query}
 
 Klasifikasi:"""
+
+QUERY_REWRITE_PROMPT = """Anda adalah Query Contextualizer untuk sistem pencarian dokumen Tari Zapin Melayu Riau.
+Tugas Anda adalah menulis ulang pertanyaan lanjutan pengguna agar menjadi SATU pertanyaan pencarian mandiri yang jelas, lengkap, dan memuat subjek yang dirujuk dari riwayat percakapan terakhir.
+
+Aturan Ketat:
+1. Jika pertanyaan terbaru merujuk ke topik sebelumnya (misalnya memakai kata "nya", "itu", "ini", "tersebut", "bedanya", "maknanya", "bagaimana dengan...", "lebih detail", "apa saja", "contohnya"), gantilah kata rujukan tersebut dengan istilah spesifik dari riwayat percakapan.
+2. JANGAN membajak topik baru! Jika pertanyaan terbaru membahas topik yang sepenuhnya baru atau di luar konteks Tari Zapin (misalnya sejarah penjajahan, resep masakan, pemrograman, cuaca, atau topik umum lain), kembalikan persis pertanyaan asli pengguna apa adanya TANPA menambahkan kata "Zapin" atau mengaitkannya ke topik sebelumnya.
+3. Pertahankan bahasa pertanyaan pengguna (Indonesia / Melayu / Inggris).
+4. Keluarkan HANYA satu baris kalimat pertanyaan hasil penulisan ulang (tanpa tanda kutip, tanpa label, dan tanpa penjelasan tambahan).
+
+Riwayat Percakapan Terakhir:
+{history}
+
+Pertanyaan Pengguna Terbaru:
+{query}
+
+Pertanyaan Mandiri:"""

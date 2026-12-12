@@ -873,6 +873,13 @@ export default function App() {
     }
 
     try {
+      const recentHistory = messages
+        .slice(-6)
+        .filter((m) => m && (m.sender === 'user' || m.sender === 'assistant') && m.text)
+        .map((m) => ({
+          sender: m.sender,
+          text: String(m.text).slice(0, 600)
+        }));
       const queryHeaders = { 'Content-Type': 'application/json' };
       if (authToken) {
         queryHeaders['Authorization'] = `Bearer ${authToken}`;
@@ -888,7 +895,8 @@ export default function App() {
           session_id:
             currentSessionId && !String(currentSessionId).startsWith('guest-')
               ? currentSessionId
-              : null
+              : null,
+          history: recentHistory
         })
       });
 

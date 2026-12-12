@@ -12,12 +12,17 @@ from app.core.rate_limiter import get_client_ip, check_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
+class ChatHistoryItem(BaseModel):
+    sender: str = Field(..., max_length=20)
+    text: str = Field(..., max_length=1500)
+
 class ChatRequest(BaseModel):
     query: str = Field(..., max_length=2000, description="Pertanyaan seputar budaya Zapin")
     top_k: Optional[int] = Field(4, ge=1, le=10, description="Jumlah konteks teratas yang diambil")
     threshold: Optional[float] = Field(0.30, ge=0.0, le=1.0, description="Ambang batas kemiripan semantik")
     language: Optional[str] = Field("auto", description="Preferensi bahasa respons (auto/id/ms/en)")
     session_id: Optional[str] = Field(None, description="ID sesi percakapan untuk disimpan di database")
+    history: Optional[List[ChatHistoryItem]] = Field(default=None, max_length=12, description="Riwayat pesan terakhir untuk konteks multi-turn")
 
 class CompareRequest(BaseModel):
     query: str = Field(..., max_length=2000, description="Pertanyaan untuk perbandingan RAG vs Baseline")
@@ -65,19 +70,51 @@ def ask_zapin_assistant(
                 )
 
     try:
-        # 1. Jalankan siklus RAG Sentence-BERT
+        # 1. Susun riwayat percakapan terakhir (PostgreSQL untuk sesi akun, fallback req.history untuk tamu)
+        resolved_history: List[Dict[str, str]] = []
+        if target_conv and db:
+            db_recent = (
+                db.query(ChatMessage)
+                .filter(ChatMessage.conversation_id == target_conv.id)
+                .order_by(ChatMessage.created_at.desc())
+                .limit(6)
+                .all()
+            )
+            for msg in reversed(db_recent):
+                clean_text = (msg.text or "").strip()
+                if msg.sender in ("user", "assistant") and clean_text:
+                    resolved_history.append({
+                        "sender": msg.sender,
+                        "text": clean_text[:600]
+                    })
+
+        if not resolved_history and req.history:
+            for item in req.history[-6:]:
+                sender = (item.sender or "").strip().lower()
+                clean_text = (item.text or "").strip()
+                if sender in ("user", "assistant") and clean_text:
+                    resolved_history.append({
+                        "sender": sender,
+                        "text": clean_text[:600]
+                    })
+
+        # 2. Jalankan siklus RAG Sentence-BERT
+        effective_query_for_title = clean_q
         response = rag_service.generate_response(
             query=clean_q,
             top_k=req.top_k,
             threshold=req.threshold,
-            language=req.language
+            language=req.language,
+            conversation_history=resolved_history
         )
+        if response.get("rewritten_query"):
+            effective_query_for_title = response["rewritten_query"]
 
         if response.get("retrieval_method") in ("Conversational Greeting", "Hybrid Query Router (LLM Chitchat)"):
             suggested_title = None
         else:
             suggested_title = rag_service.generate_conversation_title(
-                clean_q, response.get("sources")
+                effective_query_for_title, response.get("sources")
             )
         resolved_session_title = suggested_title
 
