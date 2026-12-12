@@ -1058,6 +1058,26 @@ body {
   transform: scale(1.04);
 }
 
+.clean-stop-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #0d0d0d;
+  color: #ffffff;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.clean-stop-btn:hover {
+  background: #2b2b2b;
+  transform: scale(1.04);
+}
+
 .clean-capability-btn {
   margin-top: 16px;
   padding: 9px 18px;
@@ -3825,6 +3845,7 @@ iframe[src*="accounts.google.com/gsi"] {
 
 [data-theme="dark"] .btn-clean-primary,
 [data-theme="dark"] .clean-send-btn.active,
+[data-theme="dark"] .clean-stop-btn,
 [data-theme="dark"] .settings-clean-account-avatar {
   background: #ffffff;
   color: #171717;
@@ -3845,7 +3866,8 @@ iframe[src*="accounts.google.com/gsi"] {
 }
 
 [data-theme="dark"] .btn-clean-primary:hover,
-[data-theme="dark"] .clean-send-btn.active:hover {
+[data-theme="dark"] .clean-send-btn.active:hover,
+[data-theme="dark"] .clean-stop-btn:hover {
   background: #e5e5e5;
 }
 

@@ -23,6 +23,7 @@ class ChatRequest(BaseModel):
     language: Optional[str] = Field("auto", description="Preferensi bahasa respons (auto/id/ms/en)")
     session_id: Optional[str] = Field(None, description="ID sesi percakapan untuk disimpan di database")
     history: Optional[List[ChatHistoryItem]] = Field(default=None, max_length=12, description="Riwayat pesan terakhir untuk konteks multi-turn")
+    regenerate: Optional[bool] = Field(False, description="Jika True, mengganti balasan AI terakhir tanpa menggandakan pesan pengguna")
 
 class CompareRequest(BaseModel):
     query: str = Field(..., max_length=2000, description="Pertanyaan untuk perbandingan RAG vs Baseline")
@@ -81,10 +82,17 @@ def ask_zapin_assistant(
                 db.query(ChatMessage)
                 .filter(ChatMessage.conversation_id == target_conv.id)
                 .order_by(ChatMessage.created_at.desc())
-                .limit(6)
+                .limit(8)
                 .all()
             )
-            for msg in reversed(db_recent):
+            chronological = list(reversed(db_recent))
+            if req.regenerate and chronological:
+                if chronological[-1].sender == "assistant":
+                    chronological.pop()
+                if chronological and chronological[-1].sender == "user" and (chronological[-1].text or "").strip() == clean_q:
+                    chronological.pop()
+
+            for msg in chronological[-6:]:
                 clean_text = (msg.text or "").strip()
                 if msg.sender in ("user", "assistant") and clean_text:
                     resolved_history.append({
@@ -128,27 +136,56 @@ def ask_zapin_assistant(
             try:
                 conv = target_conv
                 if conv:
-                    # Simpan pesan pengguna
-                    user_msg = ChatMessage(
-                        id=str(uuid.uuid4()),
-                        conversation_id=conv.id,
-                        sender="user",
-                        text=clean_q,
-                        sources=[],
-                        created_at=datetime.utcnow()
-                    )
-                    db.add(user_msg)
+                    replaced_in_place = False
+                    if req.regenerate:
+                        latest_msg = (
+                            db.query(ChatMessage)
+                            .filter(ChatMessage.conversation_id == conv.id)
+                            .order_by(ChatMessage.created_at.desc())
+                            .first()
+                        )
+                        if latest_msg and latest_msg.sender == "assistant":
+                            latest_msg.text = response.get("answer", "")
+                            latest_msg.sources = response.get("sources", [])
+                            latest_msg.rating = None
+                            latest_msg.rating_note = None
+                            latest_msg.created_at = datetime.utcnow()
+                            saved_assistant_msg_id = latest_msg.id
+                            replaced_in_place = True
+                        elif latest_msg and latest_msg.sender == "user" and (latest_msg.text or "").strip() == clean_q:
+                            assistant_msg = ChatMessage(
+                                id=str(uuid.uuid4()),
+                                conversation_id=conv.id,
+                                sender="assistant",
+                                text=response.get("answer", ""),
+                                sources=response.get("sources", []),
+                                created_at=datetime.utcnow()
+                            )
+                            db.add(assistant_msg)
+                            saved_assistant_msg_id = assistant_msg.id
+                            replaced_in_place = True
 
-                    # Simpan balasan AI beserta rujukan sumber terverifikasi
-                    assistant_msg = ChatMessage(
-                        id=str(uuid.uuid4()),
-                        conversation_id=conv.id,
-                        sender="assistant",
-                        text=response.get("answer", ""),
-                        sources=response.get("sources", []),
-                        created_at=datetime.utcnow()
-                    )
-                    db.add(assistant_msg)
+                    if not replaced_in_place:
+                        user_msg = ChatMessage(
+                            id=str(uuid.uuid4()),
+                            conversation_id=conv.id,
+                            sender="user",
+                            text=clean_q,
+                            sources=[],
+                            created_at=datetime.utcnow()
+                        )
+                        db.add(user_msg)
+
+                        assistant_msg = ChatMessage(
+                            id=str(uuid.uuid4()),
+                            conversation_id=conv.id,
+                            sender="assistant",
+                            text=response.get("answer", ""),
+                            sources=response.get("sources", []),
+                            created_at=datetime.utcnow()
+                        )
+                        db.add(assistant_msg)
+                        saved_assistant_msg_id = assistant_msg.id
 
                     # Update judul percakapan jika masih default/sapaan dan sudah ada topik inti
                     if suggested_title and rag_service.is_placeholder_title(conv.title):
@@ -157,7 +194,6 @@ def ask_zapin_assistant(
                     resolved_session_title = conv.title
                     conv.updated_at = datetime.utcnow()
                     db.commit()
-                    saved_assistant_msg_id = assistant_msg.id
             except Exception as db_err:
                 print(f"[ChatRoute] Peringatan penyimpanan ke database: {db_err}")
                 db.rollback()

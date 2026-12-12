@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   ArrowUp,
+  Square,
+  RotateCcw,
   Sparkles,
   Copy,
   Check,
@@ -43,6 +45,8 @@ export default function ChatContainer({
   activeSessionId = null,
   onOpenSources,
   onRateMessage,
+  onStopGenerating,
+  onRegenerateMessage,
   currentUser,
   onOpenAuthModal,
   userPrefs
@@ -289,37 +293,54 @@ export default function ChatContainer({
                             );
                           })()}
 
-                          <button
-                            className="action-btn-small"
-                            onClick={() => handleCopy(msg.text, idx)}
-                            title="Salin jawaban"
-                          >
-                            {copiedIdx === idx ? <Check size={13} color="#10a37f" /> : <Copy size={13} />}
-                            <span>{copiedIdx === idx ? 'Disalin' : 'Salin'}</span>
-                          </button>
+                          {!msg.isStopped && (
+                            <button
+                              className="action-btn-small"
+                              onClick={() => handleCopy(msg.text, idx)}
+                              title="Salin jawaban"
+                            >
+                              {copiedIdx === idx ? <Check size={13} color="#10a37f" /> : <Copy size={13} />}
+                              <span>{copiedIdx === idx ? 'Disalin' : 'Salin'}</span>
+                            </button>
+                          )}
 
-                          <div className="assistant-rating-group" role="group" aria-label="Beri penilaian jawaban">
+                          {!isLoading && idx === messages.length - 1 && (
                             <button
                               type="button"
-                              className={`action-btn-small action-btn-rating ${msg.rating === 'up' ? 'is-rated-up' : ''}`}
-                              onClick={() => onRateMessage && onRateMessage(idx, 'up')}
-                              title={msg.rating === 'up' ? 'Batalkan suka' : 'Jawaban membantu'}
-                              aria-label="Jawaban membantu"
-                              aria-pressed={msg.rating === 'up'}
+                              className="action-btn-small"
+                              onClick={() => onRegenerateMessage && onRegenerateMessage(idx)}
+                              title="Buat ulang jawaban"
+                              aria-label="Buat ulang jawaban"
                             >
-                              <ThumbsUp size={13} />
+                              <RotateCcw size={13} />
+                              <span>Ulangi</span>
                             </button>
-                            <button
-                              type="button"
-                              className={`action-btn-small action-btn-rating ${msg.rating === 'down' ? 'is-rated-down' : ''}`}
-                              onClick={() => onRateMessage && onRateMessage(idx, 'down')}
-                              title={msg.rating === 'down' ? 'Batalkan tidak membantu' : 'Jawaban kurang tepat'}
-                              aria-label="Jawaban kurang tepat"
-                              aria-pressed={msg.rating === 'down'}
-                            >
-                              <ThumbsDown size={13} />
-                            </button>
-                          </div>
+                          )}
+
+                          {!msg.isStopped && !msg.isError && (
+                            <div className="assistant-rating-group" role="group" aria-label="Beri penilaian jawaban">
+                              <button
+                                type="button"
+                                className={`action-btn-small action-btn-rating ${msg.rating === 'up' ? 'is-rated-up' : ''}`}
+                                onClick={() => onRateMessage && onRateMessage(idx, 'up')}
+                                title={msg.rating === 'up' ? 'Batalkan suka' : 'Jawaban membantu'}
+                                aria-label="Jawaban membantu"
+                                aria-pressed={msg.rating === 'up'}
+                              >
+                                <ThumbsUp size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className={`action-btn-small action-btn-rating ${msg.rating === 'down' ? 'is-rated-down' : ''}`}
+                                onClick={() => onRateMessage && onRateMessage(idx, 'down')}
+                                title={msg.rating === 'down' ? 'Batalkan tidak membantu' : 'Jawaban kurang tepat'}
+                                aria-label="Jawaban kurang tepat"
+                                aria-pressed={msg.rating === 'down'}
+                              >
+                                <ThumbsDown size={13} />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -398,15 +419,27 @@ export default function ChatContainer({
                   disabled={isLoading}
                 />
 
-                <button
-                  type="button"
-                  className={`clean-send-btn ${inputQuery.trim() && !isLoading ? 'active' : ''}`}
-                  onClick={handleSubmit}
-                  disabled={!inputQuery.trim() || isLoading}
-                  title="Kirim pesan"
-                >
-                  <ArrowUp size={17} strokeWidth={2.3} />
-                </button>
+                {isLoading ? (
+                  <button
+                    type="button"
+                    className="clean-stop-btn"
+                    onClick={onStopGenerating}
+                    title="Hentikan jawaban"
+                    aria-label="Hentikan pemrosesan jawaban"
+                  >
+                    <Square size={13} fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`clean-send-btn ${inputQuery.trim() ? 'active' : ''}`}
+                    onClick={handleSubmit}
+                    disabled={!inputQuery.trim()}
+                    title="Kirim pesan"
+                  >
+                    <ArrowUp size={17} strokeWidth={2.3} />
+                  </button>
+                )}
               </div>
             </div>
           </div>

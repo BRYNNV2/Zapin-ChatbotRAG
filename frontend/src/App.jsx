@@ -308,6 +308,17 @@ export default function App() {
   );
   const selectRequestSeqRef = useRef(0);
   const authExpiredHandledRef = useRef(false);
+  const activeQueryAbortRef = useRef(null);
+  const activeQueryAbortReasonRef = useRef('user');
+  const activeQuerySeqRef = useRef(0);
+
+  const cancelInFlightQuery = useCallback((reason = 'reset') => {
+    if (activeQueryAbortRef.current) {
+      activeQueryAbortReasonRef.current = reason;
+      activeQueryAbortRef.current.abort();
+      activeQueryAbortRef.current = null;
+    }
+  }, []);
 
   // Parameter RAG default (berjalan di belakang layar)
   const [ragParams] = useState({ top_k: 4, threshold: 0.30 });
@@ -466,6 +477,9 @@ export default function App() {
   }, [messages, authToken, currentUser?.id, activeSessionId, isLoadingSession]);
 
   const clearLocalAuthState = useCallback((userIdToClear = currentUser?.id) => {
+    cancelInFlightQuery('reset');
+    activeQuerySeqRef.current += 1;
+    setIsLoading(false);
     clearSessionsCache(userIdToClear);
     clearActiveSessionId(userIdToClear);
     clearGuestState();
@@ -588,6 +602,9 @@ export default function App() {
 
   // Handler Percakapan Baru
   const handleNewChat = async () => {
+    cancelInFlightQuery('reset');
+    activeQuerySeqRef.current += 1;
+    setIsLoading(false);
     selectRequestSeqRef.current += 1;
     setIsLoadingSession(false);
     setActiveTab('chat');
@@ -630,6 +647,11 @@ export default function App() {
 
   // Handler Pilih Sesi (Cache Memori Instan + Sinkronisasi Cloud PostgreSQL)
   const handleSelectSession = async (id, token = authToken, sessionList = sessions) => {
+    if (id !== activeSessionId) {
+      cancelInFlightQuery('reset');
+      activeQuerySeqRef.current += 1;
+      setIsLoading(false);
+    }
     const reqSeq = ++selectRequestSeqRef.current;
     setActiveSessionId(id);
     setActiveTab('chat');
@@ -812,10 +834,195 @@ export default function App() {
     }
   };
 
+  const handleStopGenerating = () => {
+    cancelInFlightQuery('user');
+  };
+
+  const executeChatQuery = async ({
+    queryText,
+    baseMessages,
+    historySource,
+    sessionId,
+    isRegenerate = false
+  }) => {
+    cancelInFlightQuery('reset');
+    const controller = new AbortController();
+    activeQueryAbortRef.current = controller;
+    activeQueryAbortReasonRef.current = 'user';
+    const querySeq = ++activeQuerySeqRef.current;
+
+    const persistAssistantTurn = (finalMessages, assistantSources = [], sessionTitle = null) => {
+      setMessages(finalMessages);
+      if (sessionId) {
+        sessionMessagesCacheRef.current[sessionId] = finalMessages;
+        if (authToken && currentUser?.id && !String(sessionId).startsWith('guest-')) {
+          writeSessionMessagesCache(currentUser.id, sessionId, finalMessages);
+        }
+      }
+
+      if (assistantSources.length > 0) {
+        setActiveSources(assistantSources);
+        if (userPrefs.autoOpenSources) {
+          setDrawerOpen(true);
+        }
+      }
+
+      if (sessionId) {
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id === sessionId) {
+              const currentTitle = (s.title || '').trim();
+              const isPlaceholder =
+                !currentTitle ||
+                currentTitle === 'Obrolan Baru' ||
+                currentTitle === 'Percakapan Budaya Zapin' ||
+                /^(hai|halo|hello|hi|hey|assalam|tes|test)\b/i.test(currentTitle);
+
+              return {
+                ...s,
+                title: sessionTitle && isPlaceholder ? sessionTitle : (s.title || 'Obrolan Baru'),
+                message_count: finalMessages.length,
+                messages: finalMessages
+              };
+            }
+            return s;
+          })
+        );
+      }
+    };
+
+    try {
+      const recentHistory = (historySource || [])
+        .slice(-6)
+        .filter(
+          (m) =>
+            m &&
+            (m.sender === 'user' || m.sender === 'assistant') &&
+            m.text &&
+            !m.isStopped &&
+            !m.isError
+        )
+        .map((m) => ({
+          sender: m.sender,
+          text: String(m.text).slice(0, 600)
+        }));
+
+      const queryHeaders = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        queryHeaders['Authorization'] = `Bearer ${authToken}`;
+      }
+      const res = await apiFetch('/api/chat/query', {
+        method: 'POST',
+        headers: queryHeaders,
+        signal: controller.signal,
+        body: JSON.stringify({
+          query: queryText,
+          top_k: ragParams.top_k,
+          threshold: ragParams.threshold,
+          language: userPrefs.language || 'auto',
+          session_id:
+            sessionId && !String(sessionId).startsWith('guest-')
+              ? sessionId
+              : null,
+          history: recentHistory,
+          regenerate: Boolean(isRegenerate)
+        })
+      });
+
+      if (activeQuerySeqRef.current !== querySeq) return;
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Server status: ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (activeQuerySeqRef.current !== querySeq) return;
+
+      const assistantMsg = {
+        id: data.message_id || `local-ast-${Date.now()}`,
+        sender: 'assistant',
+        text: data.answer,
+        sources: data.sources || [],
+        rating: null,
+        highestSimilarity: data.highest_similarity || 0,
+        traceabilityRate: data.source_traceability_rate || 1.0,
+        timestamp: new Date().toISOString()
+      };
+
+      const finalMessages = [...baseMessages, assistantMsg];
+      persistAssistantTurn(finalMessages, data.sources || [], data.session_title || null);
+
+      const notifMode = userPrefs.notifResponseMode || 'off';
+      if (notifMode === 'sound' || notifMode === 'push_sound') {
+        playNotificationChime();
+      }
+      if ((notifMode === 'push' || notifMode === 'push_sound') && typeof document !== 'undefined' && document.hidden) {
+        const cleanSnippet = String(data.answer || '')
+          .replace(/[*_`#>\[\]]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 100);
+        sendBrowserNotification(
+          'ZAPIN telah menjawab',
+          cleanSnippet || 'Jawaban budaya Tari Zapin Anda sudah siap.'
+        );
+      }
+      if (userPrefs.notifCitationToast !== false && data.sources && data.sources.length > 0) {
+        showAppToast({
+          type: 'success',
+          title: 'Rujukan Pakar Ditemukan',
+          message: `${data.sources.length} sumber tervalidasi mendukung jawaban ini.`,
+          actionLabel: 'Lihat',
+          onAction: () => {
+            setActiveSources(data.sources);
+            setDrawerOpen(true);
+          }
+        });
+      }
+    } catch (err) {
+      if (activeQuerySeqRef.current !== querySeq) return;
+      if (err?.name === 'AbortError') {
+        if (activeQueryAbortReasonRef.current === 'user') {
+          const stoppedMsg = {
+            id: `local-stop-${Date.now()}`,
+            sender: 'assistant',
+            text: 'Pemrosesan jawaban dihentikan.',
+            sources: [],
+            rating: null,
+            isStopped: true,
+            timestamp: new Date().toISOString()
+          };
+          persistAssistantTurn([...baseMessages, stoppedMsg]);
+        }
+        return;
+      }
+
+      const errorMsg = {
+        id: `local-err-${Date.now()}`,
+        sender: 'assistant',
+        text: `Maaf, terjadi kendala saat memproses permintaan (${err.message}). Pastikan koneksi dan server backend berjalan normal.`,
+        sources: [],
+        rating: null,
+        isError: true,
+        timestamp: new Date().toISOString()
+      };
+      persistAssistantTurn([...baseMessages, errorMsg]);
+    } finally {
+      if (activeQueryAbortRef.current === controller) {
+        activeQueryAbortRef.current = null;
+      }
+      if (activeQuerySeqRef.current === querySeq) {
+        setIsLoading(false);
+      }
+    }
+  };
+
   // Handler Kirim Pesan RAG (Mendukung Mode Tamu Sementara & Mode Login Cloud)
   const handleSendMessage = async (queryText) => {
     const userMsg = { sender: 'user', text: queryText, timestamp: new Date().toISOString() };
-    const updatedMessages = [...messages, userMsg];
+    const prevMessages = messages;
+    const updatedMessages = [...prevMessages, userMsg];
     setMessages(updatedMessages);
     setIsLoading(true);
 
@@ -872,140 +1079,45 @@ export default function App() {
       }
     }
 
-    try {
-      const recentHistory = messages
-        .slice(-6)
-        .filter((m) => m && (m.sender === 'user' || m.sender === 'assistant') && m.text)
-        .map((m) => ({
-          sender: m.sender,
-          text: String(m.text).slice(0, 600)
-        }));
-      const queryHeaders = { 'Content-Type': 'application/json' };
-      if (authToken) {
-        queryHeaders['Authorization'] = `Bearer ${authToken}`;
-      }
-      const res = await apiFetch('/api/chat/query', {
-        method: 'POST',
-        headers: queryHeaders,
-        body: JSON.stringify({
-          query: queryText,
-          top_k: ragParams.top_k,
-          threshold: ragParams.threshold,
-          language: userPrefs.language || 'auto',
-          session_id:
-            currentSessionId && !String(currentSessionId).startsWith('guest-')
-              ? currentSessionId
-              : null,
-          history: recentHistory
-        })
-      });
+    await executeChatQuery({
+      queryText,
+      baseMessages: updatedMessages,
+      historySource: prevMessages,
+      sessionId: currentSessionId,
+      isRegenerate: false
+    });
+  };
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Server status: ${res.status}`);
-      }
+  // Handler Buat Ulang Jawaban AI (Regenerate)
+  const handleRegenerateMessage = async (assistantIdx) => {
+    if (isLoading || !Array.isArray(messages) || assistantIdx < 1) return;
 
-      const data = await res.json();
-      const assistantMsg = {
-        id: data.message_id || `local-ast-${Date.now()}`,
-        sender: 'assistant',
-        text: data.answer,
-        sources: data.sources || [],
-        rating: null,
-        highestSimilarity: data.highest_similarity || 0,
-        traceabilityRate: data.source_traceability_rate || 1.0,
-        timestamp: new Date().toISOString()
-      };
-
-      const finalMessages = [...updatedMessages, assistantMsg];
-      setMessages(finalMessages);
-      if (currentSessionId) {
-        sessionMessagesCacheRef.current[currentSessionId] = finalMessages;
+    let userIdx = -1;
+    for (let i = assistantIdx - 1; i >= 0; i -= 1) {
+      if (messages[i]?.sender === 'user' && (messages[i]?.text || '').trim()) {
+        userIdx = i;
+        break;
       }
-
-      if (data.sources && data.sources.length > 0) {
-        setActiveSources(data.sources);
-        if (userPrefs.autoOpenSources) {
-          setDrawerOpen(true);
-        }
-      }
-
-      const notifMode = userPrefs.notifResponseMode || 'off';
-      if (notifMode === 'sound' || notifMode === 'push_sound') {
-        playNotificationChime();
-      }
-      if ((notifMode === 'push' || notifMode === 'push_sound') && typeof document !== 'undefined' && document.hidden) {
-        const cleanSnippet = String(data.answer || '')
-          .replace(/[*_`#>\[\]]/g, '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 100);
-        sendBrowserNotification(
-          'ZAPIN telah menjawab',
-          cleanSnippet || 'Jawaban budaya Tari Zapin Anda sudah siap.'
-        );
-      }
-      if (userPrefs.notifCitationToast !== false && data.sources && data.sources.length > 0) {
-        showAppToast({
-          type: 'success',
-          title: 'Rujukan Pakar Ditemukan',
-          message: `${data.sources.length} sumber tervalidasi mendukung jawaban ini.`,
-          actionLabel: 'Lihat',
-          onAction: () => {
-            setActiveSources(data.sources);
-            setDrawerOpen(true);
-          }
-        });
-      }
-
-      if (currentSessionId) {
-        setSessions((prev) =>
-          prev.map((s) => {
-            if (s.id === currentSessionId) {
-              const currentTitle = (s.title || '').trim();
-              const isPlaceholder =
-                !currentTitle ||
-                currentTitle === 'Obrolan Baru' ||
-                currentTitle === 'Percakapan Budaya Zapin' ||
-                /^(hai|halo|hello|hi|hey|assalam|tes|test)\b/i.test(currentTitle);
-
-              return {
-                ...s,
-                title: data.session_title && isPlaceholder ? data.session_title : (s.title || 'Obrolan Baru'),
-                message_count: finalMessages.length,
-                messages: finalMessages
-              };
-            }
-            return s;
-          })
-        );
-      }
-    } catch (err) {
-      const errorMsg = {
-        sender: 'assistant',
-        text: `Maaf, terjadi kendala saat memproses permintaan (${err.message}). Pastikan koneksi dan server backend berjalan normal.`,
-        sources: [],
-        timestamp: new Date().toISOString()
-      };
-      const finalMessages = [...updatedMessages, errorMsg];
-      setMessages(finalMessages);
-
-      if (currentSessionId) {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === currentSessionId
-              ? {
-                  ...s,
-                  message_count: finalMessages.length,
-                  messages: finalMessages
-                }
-              : s
-          )
-        );
-      }
-    } finally {
-      setIsLoading(false);
     }
+    if (userIdx === -1) return;
+
+    const queryText = messages[userIdx].text.trim();
+    const historySource = messages.slice(0, userIdx);
+    const baseMessages = messages.slice(0, userIdx + 1);
+
+    setMessages(baseMessages);
+    if (activeSessionId) {
+      sessionMessagesCacheRef.current[activeSessionId] = baseMessages;
+    }
+    setIsLoading(true);
+
+    await executeChatQuery({
+      queryText,
+      baseMessages,
+      historySource,
+      sessionId: activeSessionId,
+      isRegenerate: true
+    });
   };
 
   // Handler Rating Jawaban AI (👍 / 👎)
@@ -1261,6 +1373,8 @@ export default function App() {
                   activeSessionId={activeSessionId}
                   onOpenSources={handleOpenSources}
                   onRateMessage={handleRateMessage}
+                  onStopGenerating={handleStopGenerating}
+                  onRegenerateMessage={handleRegenerateMessage}
                   currentUser={currentUser}
                   onOpenAuthModal={openAuthModal}
                   userPrefs={userPrefs}
